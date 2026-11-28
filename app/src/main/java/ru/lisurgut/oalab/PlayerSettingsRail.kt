@@ -5,7 +5,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -23,10 +26,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -49,7 +61,6 @@ internal enum class PlayerSetting(val title: String, val icon: ImageVector) {
     Controls("Управление", Icons.Rounded.LockOpen)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlayerSettingsRail(
     selected: PlayerSetting?,
@@ -67,17 +78,9 @@ internal fun PlayerSettingsRail(
         if (selected != null && selected.ordinal != pager.currentPage) pager.animateScrollToPage(selected.ordinal)
     }
     PagerScrollHaptics(pager)
-    val slider = rememberSliderState(value = pager.currentPage.toFloat(), valueRange = 0f..tabs.lastIndex.toFloat(),
-        steps = tabs.size - 2)
-    val sliderInteraction = remember { MutableInteractionSource() }
-    LaunchedEffect(pager.currentPage) { slider.value = pager.currentPage.toFloat() }
-    SideEffect {
-        slider.onValueChange = { value ->
-            val index = value.roundToInt().coerceIn(tabs.indices)
-            slider.value = index.toFloat()
-            if (selected != null) onSelect(null)
-            if (index != pager.currentPage) pager.requestScrollToPage(index)
-        }
+    val scrollTo: (Int) -> Unit = { index ->
+        if (selected != null) onSelect(null)
+        if (index != pager.currentPage) pager.requestScrollToPage(index)
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -94,17 +97,12 @@ internal fun PlayerSettingsRail(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            VerticalSlider(
-                state = slider,
-                interactionSource = sliderInteraction,
-                modifier = Modifier.width(24.dp).fillMaxHeight(.83f).semantics {
-                    contentDescription = "Прокрутка настроек плеера"
-                },
-                thumb = {
-                    Box(Modifier.size(width = 12.dp, height = 5.dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
-                },
-                track = { SliderDefaults.Track(sliderState = it, modifier = Modifier.width(4.dp)) }
+            SettingsScrollSlider(
+                onScroll = scrollTo,
+                position = { pager.currentPage + pager.currentPageOffsetFraction },
+                current = pager.currentPage,
+                labels = tabs,
+                modifier = Modifier.width(24.dp).fillMaxHeight(.83f)
             )
             VerticalPager(
                 state = pager,
@@ -141,7 +139,7 @@ internal fun PlayerSettingsRail(
                     focused -> scheme.onPrimaryContainer
                     else -> scheme.onSurface
                 }
-                val width by animateDpAsState(if (opened) railWidth else side, tween(220), label = "Setting label")
+                val width = if (opened) railWidth else side
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                     Row(
                         Modifier.width(width).height(side)
@@ -200,6 +198,55 @@ internal fun PlayerSettingsRail(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsScrollSlider(
+    onScroll: (Int) -> Unit,
+    position: () -> Float,
+    current: Int,
+    labels: List<PlayerSetting>,
+    modifier: Modifier = Modifier
+) {
+    val update by rememberUpdatedState(onScroll)
+    val last = labels.lastIndex
+    val accent = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    Canvas(
+        modifier.semantics {
+            contentDescription = "Прокрутка настроек плеера"
+            stateDescription = labels[current].title
+            progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..last.toFloat(), last - 1)
+            setProgress { value ->
+                update(value.roundToInt().coerceIn(0, last))
+                true
+            }
+        }.pointerInput(last) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val inset = 5.dp.toPx()
+                val travel = (size.height - 2 * inset).coerceAtLeast(1f)
+                fun pick(y: Float) = (((y - inset) / travel) * last).roundToInt().coerceIn(0, last)
+                down.consume()
+                update(pick(down.position.y))
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    update(pick(change.position.y))
+                    change.consume()
+                }
+            }
+        }
+    ) {
+        val inset = 5.dp.toPx()
+        val thumbY = inset + (size.height - 2 * inset) * (position() / last).coerceIn(0f, 1f)
+        drawLine(track, Offset(center.x, inset), Offset(center.x, size.height - inset), 4.dp.toPx(), StrokeCap.Round)
+        drawLine(accent, Offset(center.x, inset), Offset(center.x, thumbY), 3.dp.toPx(), StrokeCap.Round)
+        drawRoundRect(
+            accent, Offset(center.x - 6.dp.toPx(), thumbY - 3.dp.toPx()),
+            Size(12.dp.toPx(), 6.dp.toPx()), CornerRadius(3.dp.toPx())
+        )
     }
 }
 
