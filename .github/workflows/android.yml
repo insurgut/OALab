@@ -131,7 +131,6 @@ jobs:
             exit 1
           fi
           cp "$APK_PATH" "OAlab-v$VERSION.apk"
-          printf '\n* ВНИМАНИЕ: приложение подписано ПУБЛИЧНЫМ НЕБЕЗОПАСНЫМ ключом SHA-256 %s. Любой может подделать обновление.\n' "$OALAB_CERT_SHA256" >> lupd.txt
           gh release create "$TAG" "OAlab-v$VERSION.apk" "lupd.txt#lupd.txt" --title "OAlab $VERSION" --notes-file "lupd.txt" --prerelease
 
       - name: Prepare public APK-only update channel
@@ -141,7 +140,10 @@ jobs:
           mkdir -p public-update
           cp "OAlab-v$VERSION.apk" public-update/
           cp lupd.txt public-update/lupd.txt
-          python3 -c 'import json,sys; v=sys.argv[1]; base="https://insurgut.github.io/OALab/"; json.dump({"version":v,"apk":base+"OAlab-v"+v+".apk","notes":base+"lupd.txt"}, open("public-update/update.json","w"))' "$VERSION"
+          APK="OAlab-v$VERSION.apk"
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          SIZE="$(wc -c < "$APK")"
+          python3 -c 'import json,sys; v,sha,size=sys.argv[1:]; base="https://insurgut.github.io/OALab/"; json.dump({"version":v,"apk":base+"OAlab-v"+v+".apk","notes":base+"lupd.txt","sha256":sha,"size":int(size)}, open("public-update/update.json","w"))' "$VERSION" "$SHA" "$SIZE"
       - name: Detect public Pages endpoint
         if: steps.signing.outputs.available == 'true'
         id: page_state
