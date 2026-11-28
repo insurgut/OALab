@@ -75,8 +75,8 @@ internal fun PlayerSettingsRail(
     PagerScrollHaptics(pager)
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val side = minOf(48.dp, maxHeight)
-        val stride = ((maxHeight - side) / 4.6f).coerceIn(8.dp, 40.dp)
+        val side = minOf(48.dp, maxHeight * .56f)
+        val stride = ((maxHeight - side) / 5f).coerceAtMost(40.dp)
         val paneWidth = (maxWidth - 55.dp).coerceIn(0.dp, 276.dp)
         val paneHeight = maxHeight
         Row(
@@ -86,7 +86,7 @@ internal fun PlayerSettingsRail(
             VerticalPager(
                 state = pager,
                 modifier = Modifier.width(53.dp).fillMaxHeight(),
-                contentPadding = PaddingValues(vertical = (maxHeight - side) / 2),
+                contentPadding = PaddingValues(vertical = (paneHeight - side) / 2),
                 pageSize = PageSize.Fixed(side),
                 pageSpacing = stride - side,
                 beyondViewportPageCount = 2
