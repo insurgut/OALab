@@ -1,8 +1,5 @@
 package ru.lisurgut.oalab
 
-import android.app.Activity
-import android.app.PictureInPictureParams
-import android.util.Rational
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -64,8 +64,15 @@ fun PlayerScreen(
     onSelect: (StreamVariant) -> Unit
 ) {
     val context = LocalContext.current
+    val system = (context as? MainActivity)?.playbackSystem
+    val audio = remember {
+        AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+    }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(audio, library.playbackOption(PlaybackOption.AudioFocus))
+            .setHandleAudioBecomingNoisy(library.playbackOption(PlaybackOption.PauseUnplugged))
+            .build().apply {
             preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
         }
     }
@@ -139,8 +146,40 @@ fun PlayerScreen(
 
     val latestQueue by rememberUpdatedState(queue)
 
+    val seek: (Long) -> Unit = { target ->
+        if (!merged || completeDuration <= 0L) {
+            player.seekTo(target.coerceIn(0L, length.coerceAtLeast(0L)))
+        } else {
+            val destination = EpisodeTimeline.locate(durations, target)
+            if (destination != null) {
+                player.seekTo(destination.index, destination.positionMs)
+                currentIndex = destination.index
+            }
+        }
+        controls = true
+    }
+
+    val pipSeek by rememberUpdatedState { delta: Long ->
+        val local = player.currentPosition.coerceAtLeast(0L)
+        val position = if (merged && completeDuration > 0L) {
+            EpisodeTimeline.globalPosition(durations, player.currentMediaItemIndex, local) ?: local
+        } else local
+        seek(position + delta)
+    }
+    val audioFocus = library.playbackOption(PlaybackOption.AudioFocus)
+    val pauseUnplugged = library.playbackOption(PlaybackOption.PauseUnplugged)
+    LaunchedEffect(player, audioFocus, pauseUnplugged) {
+        player.setAudioAttributes(audio, audioFocus)
+        player.setHandleAudioBecomingNoisy(pauseUnplugged)
+    }
+    val autoPip = library.playbackOption(PlaybackOption.AutoPip)
+    LaunchedEffect(library.enablePip, autoPip, library.seekSeconds) {
+        system?.updatePictureInPicture()
+    }
+
     DisposableEffect(player) {
         onFullscreen(true)
+        system?.attach(player, library) { delta -> pipSeek(delta) }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) playedBefore = true
@@ -240,6 +279,7 @@ fun PlayerScreen(
                 library.globalEpisodePosition(now.anime, stream.episode, segmentPosition)
             )
             player.removeListener(listener)
+            system?.detach(player)
             mediaSession.release()
             player.release()
             onFullscreen(false)
@@ -336,7 +376,6 @@ fun PlayerScreen(
             error = null
             if (player.playbackState == Player.STATE_IDLE) {
                 player.prepare()
-                player.playWhenReady = true
             }
         }
     }
@@ -349,19 +388,6 @@ fun PlayerScreen(
             delay(4_000)
             controls = false
         }
-    }
-
-    val seek: (Long) -> Unit = { target ->
-        if (!merged || completeDuration <= 0L) {
-            player.seekTo(target.coerceIn(0L, length.coerceAtLeast(0L)))
-        } else {
-            val destination = EpisodeTimeline.locate(durations, target)
-            if (destination != null) {
-                player.seekTo(destination.index, destination.positionMs)
-                currentIndex = destination.index
-            }
-        }
-        controls = true
     }
 
     val previewPoint = pendingSeek?.let { target ->
@@ -439,6 +465,7 @@ fun PlayerScreen(
             update = {
                 it.player = player
                 it.resizeMode = resizeMode
+                system?.setPlayerView(it)
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -522,18 +549,23 @@ fun PlayerScreen(
                                     settingsPage = null
                                     pendingSeek = null
                                 }) { Text("Заблокировать управление") }
+                            }
+                            PlayerSetting.Background -> {
+                                PlayerOptionSwitch(library, PlaybackOption.PauseBackground)
+                                if (library.playbackOption(PlaybackOption.PauseBackground)) {
+                                    PlayerOptionSwitch(library, PlaybackOption.ResumeForeground)
+                                }
+                                PlayerOptionSwitch(library, PlaybackOption.PauseLocked)
+                            }
+                            PlayerSetting.Pip -> {
+                                PlayerSettingSwitch("Картинка в картинке", library.enablePip, library::updatePip)
                                 if (library.enablePip) {
+                                    PlayerOptionSwitch(library, PlaybackOption.AutoPip)
                                     TextButton(onClick = {
-                                        val activity = context as? Activity
-                                        if (activity != null) {
-                                            try {
-                                                activity.enterPictureInPictureMode(
-                                                    PictureInPictureParams.Builder()
-                                                        .setAspectRatio(Rational(16, 9)).build()
-                                                )
-                                            } catch (_: IllegalStateException) { }
+                                        if (system?.enterPictureInPicture() != true) {
+                                            android.widget.Toast.makeText(context, "PiP недоступен", android.widget.Toast.LENGTH_SHORT).show()
                                         }
-                                    }) { Text("Картинка в картинке") }
+                                    }) { Text("Открыть PiP") }
                                 }
                             }
                             PlayerSetting.Quality -> {
@@ -584,6 +616,8 @@ fun PlayerScreen(
                                 label = { it.toString() + " с" }, onSelect = library::setSeek
                             )
                             PlayerSetting.Sound -> {
+                                PlayerOptionSwitch(library, PlaybackOption.AudioFocus)
+                                PlayerOptionSwitch(library, PlaybackOption.PauseUnplugged)
                                 PlayerSettingSwitch("Без звука", muted) {
                                     muted = it
                                     player.volume = if (it) 0f else volume
@@ -639,7 +673,7 @@ fun PlayerScreen(
                                 modifier = Modifier.height(40.dp),
                                 contentPadding = PaddingValues(horizontal = 13.dp)
                             ) {
-                                Icon(Icons.Rounded.Replay, null, Modifier.size(17.dp))
+                                Icon(Icons.Rounded.Forward, null, Modifier.size(17.dp).graphicsLayer { scaleX = -1f })
                                 Text("−" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
                             }
                             Box(

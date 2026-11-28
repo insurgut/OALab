@@ -66,6 +66,15 @@ data class StreamVariant(
     val details: EpisodeDetails? = null
 )
 
+internal enum class PlaybackOption(val key: String, val title: String, val default: Boolean = true) {
+    AudioFocus("player_audio_focus", "Приостанавливать музыку других приложений"),
+    PauseUnplugged("player_pause_unplugged", "Пауза при отключении наушников"),
+    PauseBackground("player_pause_background", "Пауза при выходе без PiP"),
+    ResumeForeground("player_resume_foreground", "Продолжать при возврате", false),
+    PauseLocked("player_pause_locked", "Пауза при выключении экрана"),
+    AutoPip("player_pip_auto", "PiP при сворачивании")
+}
+
 class LocalLibrary(private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(
         "oalab_preferences", Context.MODE_PRIVATE
@@ -104,6 +113,14 @@ class LocalLibrary(private val context: Context) {
         }.getOrDefault(RecommendationMode.PERSONAL)
     )
         private set
+    private val playbackOptions = mutableStateMapOf<PlaybackOption, Boolean>().apply {
+        for (option in PlaybackOption.entries) put(option, prefs.getBoolean(option.key, option.default))
+    }
+    internal fun playbackOption(option: PlaybackOption): Boolean = playbackOptions.getValue(option)
+    internal fun updatePlaybackOption(option: PlaybackOption, enabled: Boolean) {
+        playbackOptions[option] = enabled
+        prefs.edit().putBoolean(option.key, enabled).apply()
+    }
     var enablePip by mutableStateOf(prefs.getBoolean("pip_enabled", true))
         private set
     var autoplay by mutableStateOf(prefs.getBoolean("autoplay", false))
