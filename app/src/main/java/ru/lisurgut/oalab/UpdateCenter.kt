@@ -7,32 +7,21 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
 import android.text.format.Formatter
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -366,71 +355,65 @@ fun UpdatesScreen(
     }
     LazyColumn(
         Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(13.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("Обновления", style = MaterialTheme.typography.headlineSmall)
-                    Text("Установлена " + installed, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+                Text(
+                    "Обновления", Modifier.weight(1f).padding(horizontal = 8.dp),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                IconButton(onClick = onRescan, enabled = !checking) {
+                    Icon(Icons.Rounded.Update, "Проверить обновления")
                 }
-                IconButton(onClick = onRescan, enabled = !checking) { Icon(Icons.Rounded.Update, "Проверить обновления") }
             }
         }
-        if (checking || !scan.checked) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item {
+            Text(
+                "Установлена " + installed,
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
+            )
+        }
+        if (checking || !scan.checked) item {
+            Text("Проверяем обновления…", style = MaterialTheme.typography.bodyMedium)
+        }
         val release = scan.update
         if (release != null) {
-            item(key = release.version) { ReleaseDownloadCard(release) }
+            item(key = release.version) { ReleaseDownloadSection(release) }
             if (release.lines.isNotEmpty()) {
-                item { Text("Что изменилось", style = MaterialTheme.typography.titleLarge) }
+                item {
+                    HorizontalDivider()
+                    Text(
+                        "Что изменилось", Modifier.padding(top = 12.dp),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
                 items(release.lines) { line ->
-                    val color = when (line.kind) {
-                        '+' -> scheme.primary
-                        '-' -> scheme.error
-                        else -> scheme.tertiary
-                    }
-                    Surface(shape = RoundedCornerShape(17.dp), color = scheme.surfaceContainer) {
-                        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(29.dp).background(color.copy(alpha = .15f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(line.kind.toString(), color = color, fontWeight = FontWeight.Bold)
-                            }
-                            Text(line.message, Modifier.padding(start = 11.dp), style = MaterialTheme.typography.bodyMedium)
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("•", color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(line.message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-        } else if (scan.checked && !checking) {
-            item {
-                Surface(shape = RoundedCornerShape(24.dp), color = scheme.surfaceContainer) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            if (scan.error == null) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                            null, Modifier.size(34.dp), tint = scheme.primary
-                        )
-                        Text(
-                            if (scan.error == null) "Уже стоит последняя версия" else "Проверка недоступна",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        scan.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
-                        if (scan.error != null) TextButton(onClick = onRescan) { Text("Повторить") }
-                    }
+        }
+        if (scan.checked && !checking) {
+            val error = scan.error
+            if (error != null) {
+                item {
+                    Text("Проверка недоступна", style = MaterialTheme.typography.titleMedium)
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
+            } else if (release == null) {
+                item { Text("Уже стоит последняя версия", style = MaterialTheme.typography.bodyMedium) }
             }
         }
     }
 }
 
 @Composable
-private fun ReleaseDownloadCard(release: UpdateInfo) {
+private fun ReleaseDownloadSection(release: UpdateInfo) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
@@ -459,24 +442,15 @@ private fun ReleaseDownloadCard(release: UpdateInfo) {
     val downloading = id >= 0 && status?.ready != true && status?.failed != true
     val total = status?.total?.takeIf { it > 0 } ?: release.size
     val percent = if (total > 0 && status != null) (status.bytes.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else 0f
-    val progress by animateFloatAsState(percent, label = "APK download")
     val bytes = status?.bytes ?: 0L
 
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-            .background(Brush.verticalGradient(listOf(scheme.primaryContainer, scheme.surfaceContainerHigh)))
-            .padding(17.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(28.dp), tint = scheme.onPrimaryContainer)
-            Column {
-                Text("OA Lab " + release.version, style = MaterialTheme.typography.headlineSmall)
-                if (release.size > 0) Text(
-                    "APK · " + Formatter.formatShortFileSize(context, release.size),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
-                )
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("OA Lab " + release.version, style = MaterialTheme.typography.headlineSmall)
+        if (release.size > 0 && !downloading) {
+            Text(
+                Formatter.formatShortFileSize(context, release.size),
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant
+            )
         }
         if (downloading) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -490,9 +464,9 @@ private fun ReleaseDownloadCard(release: UpdateInfo) {
                 )
                 if (total > 0) Text((percent * 100).toInt().toString() + "%", style = MaterialTheme.typography.labelLarge)
             }
-            if (total > 0 && bytes > 0) LinearProgressIndicator(
-                progress = { progress }, modifier = Modifier.fillMaxWidth().height(6.dp)
-            ) else LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp))
+            if (total > 0) LinearProgressIndicator(
+                progress = { percent }, modifier = Modifier.fillMaxWidth().height(3.dp)
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     Formatter.formatShortFileSize(context, bytes) +
@@ -512,7 +486,7 @@ private fun ReleaseDownloadCard(release: UpdateInfo) {
                 color = scheme.error, style = MaterialTheme.typography.bodySmall
             )
             Button(
-                modifier = Modifier.fillMaxWidth(),
+                elevation = null,
                 enabled = !verifying,
                 onClick = {
                     message = null
@@ -543,8 +517,6 @@ private fun ReleaseDownloadCard(release: UpdateInfo) {
                     }
                 }
             ) {
-                Icon(if (status?.ready == true) Icons.Rounded.CheckCircle else Icons.Rounded.Download, null)
-                Spacer(Modifier.width(7.dp))
                 Text(when {
                     verifying -> "Проверяем APK"
                     status?.ready == true -> "Установить"
