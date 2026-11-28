@@ -89,7 +89,7 @@ internal fun PlayerSettingsRail(
             SettingsScrollIndicator(
                 progress = { (pager.currentPage + pager.currentPageOffsetFraction) / tabs.lastIndex },
                 visibleFraction = railHeight / contentHeight,
-                modifier = Modifier.width(24.dp).height(railHeight)
+                modifier = Modifier.width(24.dp).height(minOf(60.dp, railHeight * .40f))
             )
             VerticalPager(
                 state = pager,
@@ -197,13 +197,13 @@ private fun SettingsScrollIndicator(
     val accent = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     Canvas(modifier) {
-        val radius = 2.dp.toPx()
+        val radius = 1.dp.toPx()
         val thumbHeight = (size.height * visibleFraction).coerceIn(minOf(8.dp.toPx(), size.height), size.height)
         val thumbTop = (size.height - thumbHeight) * progress().coerceIn(0f, 1f)
         drawLine(track, Offset(center.x, radius), Offset(center.x, size.height - radius), radius * 2, StrokeCap.Round)
         drawRoundRect(
-            accent, Offset(center.x - 3.dp.toPx(), thumbTop),
-            Size(6.dp.toPx(), thumbHeight), CornerRadius(3.dp.toPx())
+            accent, Offset(center.x - 2.dp.toPx(), thumbTop),
+            Size(4.dp.toPx(), thumbHeight), CornerRadius(2.dp.toPx())
         )
     }
 }
