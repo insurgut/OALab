@@ -1,11 +1,12 @@
 package ru.lisurgut.oalab
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PageSize
@@ -20,8 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -29,31 +29,19 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
-import androidx.graphics.shapes.CornerRounding
-import androidx.graphics.shapes.Morph
-import androidx.graphics.shapes.RoundedPolygon
 import kotlin.math.abs
 
-internal enum class PlayerSetting(val title: String, val icon: ImageVector, val silhouette: Int) {
-    Quality("Качество", Icons.Rounded.HighQuality, 1),
-    Speed("Скорость", Icons.Rounded.Speed, 4),
-    Size("Кадр", Icons.Rounded.AspectRatio, 2),
-    Episodes("Серии", Icons.Rounded.VideoLibrary, 3),
-    Skip("Опенинг и эндинг", Icons.Rounded.SkipNext, 0),
-    Seek("Перемотка", Icons.Rounded.FastForward, 5),
-    Sound("Звук", Icons.Rounded.VolumeUp, 7),
-    Traffic("Экономия трафика", Icons.Rounded.DataSaverOn, 6)
-}
-
-private val playerSettingSquare by lazy {
-    RoundedPolygon(
-        vertices = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
-        perVertexRounding = listOf(
-            CornerRounding(.32f), CornerRounding(.13f), CornerRounding(.13f), CornerRounding(.32f)
-        ),
-        centerX = .5f, centerY = .5f
-    ).normalized()
+internal enum class PlayerSetting(val title: String, val icon: ImageVector) {
+    About("Об аниме", Icons.Rounded.Info),
+    Quality("Качество", Icons.Rounded.HighQuality),
+    Speed("Скорость", Icons.Rounded.Speed),
+    Size("Кадр", Icons.Rounded.AspectRatio),
+    Episodes("Серии", Icons.Rounded.VideoLibrary),
+    Skip("Опенинг и эндинг", Icons.Rounded.SkipNext),
+    Seek("Перемотка", Icons.Rounded.FastForward),
+    Sound("Звук", Icons.Rounded.VolumeUp),
+    Traffic("Экономия трафика", Icons.Rounded.DataSaverOn),
+    Controls("Управление", Icons.Rounded.LockOpen)
 }
 
 @Composable
@@ -61,7 +49,7 @@ internal fun PlayerSettingsRail(
     selected: PlayerSetting?,
     onSelect: (PlayerSetting?) -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.(PlayerSetting) -> Unit
+    content: @Composable (PlayerSetting) -> Unit
 ) {
     val tabs = PlayerSetting.entries
     val pager = rememberPagerState(initialPage = selected?.ordinal ?: 0) { tabs.size }
@@ -75,31 +63,33 @@ internal fun PlayerSettingsRail(
     PagerScrollHaptics(pager)
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val side = minOf(48.dp, maxHeight * .56f)
-        val stride = ((maxHeight - side) / 5f).coerceAtMost(40.dp)
-        val paneWidth = (maxWidth - 55.dp).coerceIn(0.dp, 276.dp)
         val paneHeight = maxHeight
+        val side = ((paneHeight - 32.dp) / 3).coerceIn(18.dp, 46.dp)
+        val gap = 8.dp
+        val edge = ((paneHeight - side) / 2 / (side + gap)).coerceAtLeast(.55f)
+        val paneWidth = (maxWidth - 60.dp).coerceIn(0.dp, 312.dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             VerticalPager(
                 state = pager,
                 modifier = Modifier.width(53.dp).fillMaxHeight(),
                 contentPadding = PaddingValues(vertical = (paneHeight - side) / 2),
                 pageSize = PageSize.Fixed(side),
-                pageSpacing = stride - side,
+                pageSpacing = gap,
                 beyondViewportPageCount = 2
             ) { index ->
                 val tab = tabs[index]
                 val focused = pager.currentPage == index
                 val opened = selected == tab
-                val visible by remember(pager, index) {
-                    derivedStateOf { abs(index - pager.currentPage - pager.currentPageOffsetFraction) < 2.5f }
+                val visible by remember(pager, index, edge) {
+                    derivedStateOf { abs(index - pager.currentPage - pager.currentPageOffsetFraction) < edge }
                 }
-                val morph = remember(tab) { Morph(recommendationSilhouettes[tab.silhouette], playerSettingSquare) }
-                val progress by animateFloatAsState(
-                    if (opened) 1f else 0f, tween(240), label = "Player setting shape"
+                val rounded by animateFloatAsState(
+                    if (opened || tab == PlayerSetting.About || tab == PlayerSetting.Controls) 50f else 38f,
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    label = "Player setting corner"
                 )
                 val scheme = MaterialTheme.colorScheme
                 val tint by animateColorAsState(
@@ -108,42 +98,32 @@ internal fun PlayerSettingsRail(
                         focused -> scheme.primaryContainer
                         else -> scheme.surfaceContainerHigh
                     },
+                    animationSpec = tween(260),
                     label = "Player setting color"
                 )
+                val shape = RoundedCornerShape(percent = rounded.toInt())
                 Box(
                     Modifier.size(side)
-                        .zIndex(-abs(index - pager.currentPage).toFloat())
                         .graphicsLayer {
                             val depth = abs(index - pager.currentPage - pager.currentPageOffsetFraction)
-                            val scale = 1f - .09f * depth.coerceAtMost(2f)
+                            val scale = 1f - .06f * depth.coerceAtMost(2f)
                             scaleX = scale
                             scaleY = scale
-                            alpha = ((2.5f - depth) / .63f).coerceIn(0f, 1f)
+                            alpha = ((edge - depth) / .28f).coerceIn(0f, 1f)
                         }
+                        .clip(shape).background(tint)
                         .then(if (visible) Modifier.semantics { this.selected = opened }
-                            .clickable(role = Role.Button) { onSelect(if (opened) null else tab) }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { onSelect(if (opened) null else tab) }
+                            )
                         else Modifier),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                        val outline = Path()
-                        var first = true
-                        morph.forEachCubic(progress) { cubic ->
-                            if (first) {
-                                outline.moveTo(cubic.anchor0X * size.width, cubic.anchor0Y * size.height)
-                                first = false
-                            }
-                            outline.cubicTo(
-                                cubic.control0X * size.width, cubic.control0Y * size.height,
-                                cubic.control1X * size.width, cubic.control1Y * size.height,
-                                cubic.anchor1X * size.width, cubic.anchor1Y * size.height
-                            )
-                        }
-                        outline.close()
-                        drawPath(outline, tint)
-                    }
                     Icon(
-                        tab.icon, tab.title.takeIf { visible }, Modifier.size(21.dp),
+                        tab.icon, tab.title.takeIf { visible }, Modifier.size(minOf(side * .52f, 22.dp)),
                         tint = when {
                             opened -> scheme.onPrimary
                             focused -> scheme.onPrimaryContainer
@@ -152,20 +132,22 @@ internal fun PlayerSettingsRail(
                     )
                 }
             }
-            Crossfade(selected, animationSpec = tween(180), label = "Player settings panel") { tab ->
-                if (tab != null) {
-                    Surface(
-                        Modifier.width(paneWidth).heightIn(max = paneHeight),
-                        shape = RoundedCornerShape(topStart = 9.dp, bottomStart = 9.dp, topEnd = 24.dp, bottomEnd = 24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        key(tab) {
+            if (selected != null) {
+                Surface(
+                    Modifier.width(paneWidth).heightIn(max = paneHeight),
+                    shape = RoundedCornerShape(23.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    key(selected) {
+                        if (selected == PlayerSetting.About) {
+                            content(selected)
+                        } else {
                             Column(
                                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(tab.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                content(tab)
+                                Text(selected.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                content(selected)
                             }
                         }
                     }

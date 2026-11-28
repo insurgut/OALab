@@ -97,13 +97,10 @@ internal fun TimelineEpisodeCards(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CombinedTimelineBar(
-    queue: List<StreamVariant>,
-    activeIndex: Int,
     positionMs: Long,
     durationMs: Long,
     bufferedPositionMs: Long,
     chapterBoundaries: List<Float>,
-    combined: Boolean,
     pendingSeek: Long?,
     onPreview: (Long) -> Unit,
     onCommit: () -> Unit,
@@ -116,13 +113,14 @@ internal fun CombinedTimelineBar(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val intensity by animateFloatAsState(if (pendingSeek == null) .7f else 1.25f, label = "Timeline wave")
 
-    Column(modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(timelineTime(position), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Slider(
             value = progress,
             onValueChange = { onPreview((it.toDouble() * durationMs).toLong()) },
             onValueChangeFinished = onCommit,
             enabled = durationMs > 0,
-            modifier = Modifier.fillMaxWidth().height(36.dp),
+            modifier = Modifier.weight(1f).height(42.dp),
             thumb = {
                 Box(
                     Modifier.width(10.dp).height((14 + 5 * intensity).dp),
@@ -167,12 +165,7 @@ internal fun CombinedTimelineBar(
                 }
             }
         )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(timelineTime(position), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            val label = if (combined) "Общий таймлайн" else queue.getOrNull(activeIndex)?.let { "Серия " + it.episode }.orEmpty()
-            Text(label, color = Color.White.copy(alpha = .72f), fontSize = 10.sp)
-            Text(if (durationMs > 0) episodeDuration(durationMs) else "—:—", color = Color.White, fontSize = 11.sp)
-        }
+        Text(if (durationMs > 0) episodeDuration(durationMs) else "—:—", color = Color.White, fontSize = 11.sp, maxLines = 1)
     }
 }
 

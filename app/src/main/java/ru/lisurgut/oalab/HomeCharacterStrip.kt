@@ -37,13 +37,19 @@ import kotlin.math.abs
 
 private val PortraitDeckHeight = 86.dp
 
+internal data class CharacterCastState(
+    val people: List<HomeCharacter>,
+    val loading: Boolean,
+    val failed: Boolean,
+    val retry: () -> Unit
+)
+
 @Composable
-internal fun HomeCharacterStrip(anime: Anime) {
+internal fun rememberCharacterCast(anime: Anime): CharacterCastState {
     val context = LocalContext.current
     var people by remember(anime.id) { mutableStateOf(emptyList<HomeCharacter>()) }
     var loading by remember(anime.id) { mutableStateOf(true) }
     var failed by remember(anime.id) { mutableStateOf(false) }
-    var selected by remember(anime.id) { mutableStateOf<HomeCharacter?>(null) }
     var retry by remember(anime.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(anime.id, anime.malId, retry) {
@@ -60,6 +66,14 @@ internal fun HomeCharacterStrip(anime: Anime) {
             loading = false
         }
     }
+
+    return CharacterCastState(people, loading, failed) { retry++ }
+}
+
+@Composable
+internal fun HomeCharacterStrip(anime: Anime) {
+    val (people, loading, failed, retry) = rememberCharacterCast(anime)
+    var selected by remember(anime.id) { mutableStateOf<HomeCharacter?>(null) }
 
     if (people.isEmpty() && !loading && !failed) return
 
@@ -80,7 +94,7 @@ internal fun HomeCharacterStrip(anime: Anime) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             else -> TextButton(
-                onClick = { retry++ },
+                onClick = retry,
                 modifier = Modifier.align(Alignment.CenterHorizontally).height(PortraitDeckHeight)
             ) {
                 Text("Повторить загрузку")
@@ -144,7 +158,7 @@ private fun CharacterDeck(people: List<HomeCharacter>, onOpen: (HomeCharacter) -
 }
 
 @Composable
-private fun CharacterFace(character: HomeCharacter, size: Dp, modifier: Modifier = Modifier) {
+internal fun CharacterFace(character: HomeCharacter, size: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val image = remember(context, character.portrait) {
@@ -174,7 +188,7 @@ private fun CharacterFace(character: HomeCharacter, size: Dp, modifier: Modifier
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CharacterSheet(character: HomeCharacter, onDismiss: () -> Unit) {
+internal fun CharacterSheet(character: HomeCharacter, onDismiss: () -> Unit) {
     var profile by remember { mutableStateOf<CharacterProfile?>(null) }
     var loading by remember { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }

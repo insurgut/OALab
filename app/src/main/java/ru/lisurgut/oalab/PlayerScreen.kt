@@ -111,7 +111,6 @@ fun PlayerScreen(
     var rebufferCount by remember { mutableIntStateOf(0) }
     var playedBefore by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
-    var bufferAheadMs by remember { mutableLongStateOf(0L) }
     var bufferedPosition by remember { mutableLongStateOf(0L) }
     var controls by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -293,7 +292,6 @@ fun PlayerScreen(
             val position = player.currentPosition.coerceAtLeast(0L)
             time = position
             length = player.duration.takeIf { it > 0L } ?: 0L
-            bufferAheadMs = player.totalBufferedDuration.coerceAtLeast(0L)
             bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
             if (length > 0L) recordedDurations[episode] = length
 
@@ -392,6 +390,17 @@ fun PlayerScreen(
     }
     val skipText = if (skip === activeOpening) "Пропустить опенинг"
         else "Пропустить эндинг"
+    val showSkip = skip != null && error == null && !pipMode &&
+        !controlsLocked && pendingSeek == null && settingsPage == null
+    val onSkip = {
+        skip?.let {
+            if (merged && it === activeEnding && currentIndex < queue.lastIndex &&
+                it.stopMs >= (active.details?.durationMs ?: Long.MAX_VALUE) - 2_000L
+            ) player.seekToNextMediaItem()
+            else player.seekTo(it.stopMs)
+        }
+        Unit
+    }
 
     val seekGesture: (Long) -> Unit = { delta ->
         seek(displayedPosition + delta)
@@ -418,6 +427,7 @@ fun PlayerScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         val hudHeight = maxHeight
+        val sideSkip = maxWidth >= 680.dp
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -434,22 +444,10 @@ fun PlayerScreen(
         )
         if (!pipMode) Box(gestureLayer)
 
-        if (buffering && !pipMode && error == null) {
-            Row(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(top = 39.dp, end = 18.dp)
-                    .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp), strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(5.dp))
-                Text("Буфер " + (bufferAheadMs / 1000L) + " с",
-                    color = Color.White, fontSize = 10.sp)
-            }
+        if (buffering && !pipMode && error == null && settingsPage == null &&
+            pendingSeek == null && !speedBoost
+        ) {
+            CircularProgressIndicator(Modifier.size(29.dp), strokeWidth = 3.dp)
         }
         AnimatedVisibility(
             visible = showGestureHint && !pipMode,
@@ -471,8 +469,7 @@ fun PlayerScreen(
         if (speedBoost && !pipMode && settingsPage == null) {
             Text(
                 "2×", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .padding(top = 36.dp)
+                modifier = Modifier.align(Alignment.Center)
                     .background(Color.Black.copy(alpha = .68f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             )
@@ -481,81 +478,64 @@ fun PlayerScreen(
         if (controls && !pipMode) {
             Box(Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = .7f),
-                    .25f to Color.Transparent,
-                    .68f to Color.Transparent,
+                    0f to Color.Transparent,
+                    .65f to Color.Transparent,
                     1f to Color.Black.copy(alpha = .8f)
                 )
             ))
-            Row(
-                Modifier.align(Alignment.TopStart).fillMaxWidth().displayCutoutPadding()
-                    .padding(start = 9.dp, end = 18.dp, top = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
+            FilledTonalButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.TopStart).displayCutoutPadding()
+                    .padding(start = 12.dp, top = 7.dp).height(48.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = Color.White,
-                        modifier = Modifier.size(21.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    request.anime.title, modifier = Modifier.weight(1f),
-                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color.White, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Серия " + episode + if (merged) " · вместе" else "",
-                    color = Color.White.copy(alpha = .8f), fontSize = 10.sp
-                )
-                Spacer(Modifier.width(9.dp))
-                IconButton(
-                    onClick = {
-                        controlsLocked = !controlsLocked
-                        settingsPage = null
-                        pendingSeek = null
-                        controls = true
-                    },
-                    modifier = Modifier.size(40.dp)
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(22.dp))
+                Text("Назад", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
+            }
+
+            if (controlsLocked) {
+                FilledTonalIconButton(
+                    onClick = { controlsLocked = false },
+                    modifier = Modifier.align(Alignment.CenterStart).displayCutoutPadding()
+                        .padding(start = 12.dp).size(48.dp)
                 ) {
-                    Icon(
-                        if (controlsLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                        if (controlsLocked) "Разблокировать" else "Заблокировать",
-                        tint = Color.White, modifier = Modifier.size(19.dp)
-                    )
-                }
-                if (library.enablePip && !controlsLocked) {
-                    IconButton(
-                        onClick = {
-                            val activity = context as? Activity
-                            if (activity != null) {
-                                try {
-                                    activity.enterPictureInPictureMode(
-                                        PictureInPictureParams.Builder()
-                                            .setAspectRatio(Rational(16, 9)).build()
-                                    )
-                                } catch (_: IllegalStateException) { }
-                            }
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Rounded.PictureInPictureAlt, "Картинка в картинке",
-                            tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
+                    Icon(Icons.Rounded.Lock, "Разблокировать управление")
                 }
             }
 
             if (!controlsLocked) {
                 if (pendingSeek == null) {
-                    val railHeight = (hudHeight - (if (merged) 213.dp else 155.dp))
-                        .coerceIn(56.dp, 235.dp)
+                    val skipSpace = if (showSkip && !sideSkip) 44.dp else 0.dp
+                    val railHeight = (hudHeight - (if (merged) 207.dp else 149.dp) - skipSpace)
+                        .coerceIn(79.dp, 235.dp)
                     PlayerSettingsRail(
                         selected = settingsPage,
                         onSelect = { settingsPage = it },
                         modifier = Modifier.align(Alignment.TopStart)
-                            .displayCutoutPadding().padding(start = 10.dp, top = 48.dp).height(railHeight)
+                            .displayCutoutPadding().padding(start = 10.dp, top = 60.dp).height(railHeight)
                     ) { tab ->
                         when (tab) {
+                            PlayerSetting.About -> PlayerAnimeInfo(request.anime, episode, active.details?.title)
+                            PlayerSetting.Controls -> {
+                                TextButton(onClick = {
+                                    controlsLocked = true
+                                    settingsPage = null
+                                    pendingSeek = null
+                                }) { Text("Заблокировать управление") }
+                                if (library.enablePip) {
+                                    TextButton(onClick = {
+                                        val activity = context as? Activity
+                                        if (activity != null) {
+                                            try {
+                                                activity.enterPictureInPictureMode(
+                                                    PictureInPictureParams.Builder()
+                                                        .setAspectRatio(Rational(16, 9)).build()
+                                                )
+                                            } catch (_: IllegalStateException) { }
+                                        }
+                                    }) { Text("Картинка в картинке") }
+                                }
+                            }
                             PlayerSetting.Quality -> {
                                 Text("Сейчас " + active.popularity + "p", style = MaterialTheme.typography.bodySmall)
                                 PlayerSettingChoices(
@@ -646,53 +626,61 @@ fun PlayerScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalButton(
-                            onClick = { seek(displayedPosition - library.seekSeconds * 1_000L) },
-                            modifier = Modifier.height(40.dp),
-                            contentPadding = PaddingValues(horizontal = 13.dp)
+                    if (showSkip && !sideSkip) {
+                        SegmentSkipButton(skipText, onSkip, Modifier.align(Alignment.End).padding(end = 14.dp))
+                    }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Replay, null, Modifier.size(17.dp))
-                            Text("−" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                            FilledTonalButton(
+                                onClick = { seek(displayedPosition - library.seekSeconds * 1_000L) },
+                                modifier = Modifier.height(40.dp),
+                                contentPadding = PaddingValues(horizontal = 13.dp)
+                            ) {
+                                Icon(Icons.Rounded.Replay, null, Modifier.size(17.dp))
+                                Text("−" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                            }
+                            Box(
+                                Modifier.size(width = 81.dp, height = 43.dp)
+                                    .clip(RoundedCornerShape(17.dp)).background(MaterialTheme.colorScheme.primary)
+                                    .combinedClickable(
+                                        role = Role.Button,
+                                        onLongClickLabel = "Режим просмотра",
+                                        onLongClick = { settingsPage = PlayerSetting.Episodes },
+                                        onClick = {
+                                            if (player.playbackState == Player.STATE_ENDED) {
+                                                player.seekToDefaultPosition(0)
+                                                player.play()
+                                            } else if (player.playWhenReady) player.pause()
+                                            else player.play()
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(if (playing && !ended) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if (playing && !ended) "Пауза" else "Воспроизведение", Modifier.size(25.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimary)
+                            }
+                            FilledTonalButton(
+                                onClick = { seek(displayedPosition + library.seekSeconds * 1_000L) },
+                                modifier = Modifier.height(40.dp),
+                                contentPadding = PaddingValues(horizontal = 13.dp)
+                            ) {
+                                Icon(Icons.Rounded.Forward, null, Modifier.size(17.dp))
+                                Text("+" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                            }
                         }
-                        Box(
-                            Modifier.size(width = 81.dp, height = 43.dp)
-                                .clip(RoundedCornerShape(17.dp)).background(MaterialTheme.colorScheme.primary)
-                                .combinedClickable(
-                                    role = Role.Button,
-                                    onLongClickLabel = "Режим просмотра",
-                                    onLongClick = { settingsPage = PlayerSetting.Episodes },
-                                    onClick = {
-                                        if (player.playbackState == Player.STATE_ENDED) {
-                                            player.seekToDefaultPosition(0)
-                                            player.play()
-                                        } else if (player.playWhenReady) player.pause()
-                                        else player.play()
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(if (playing && !ended) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                if (playing && !ended) "Пауза" else "Воспроизведение", Modifier.size(25.dp),
-                                tint = MaterialTheme.colorScheme.onPrimary)
-                        }
-                        FilledTonalButton(
-                            onClick = { seek(displayedPosition + library.seekSeconds * 1_000L) },
-                            modifier = Modifier.height(40.dp),
-                            contentPadding = PaddingValues(horizontal = 13.dp)
-                        ) {
-                            Icon(Icons.Rounded.Forward, null, Modifier.size(17.dp))
-                            Text("+" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                        if (showSkip && sideSkip) {
+                            SegmentSkipButton(skipText, onSkip, Modifier.align(Alignment.CenterEnd).padding(end = 18.dp))
                         }
                     }
                     CombinedTimelineBar(
-                        queue = queue,
-                        activeIndex = currentIndex,
                         positionMs = displayedPosition,
                         durationMs = displayDuration,
                         bufferedPositionMs = if (merged && completeDuration > 0L) episodeOffset + bufferedPosition else bufferedPosition,
                         chapterBoundaries = if (merged) EpisodeTimeline.boundaryFractions(durations) else emptyList(),
-                        combined = merged && completeDuration > 0L,
                         pendingSeek = pendingSeek,
                         onPreview = { pendingSeek = it },
                         onCommit = {
@@ -711,7 +699,7 @@ fun PlayerScreen(
             enter = fadeIn() + scaleIn(initialScale = .94f),
             exit = fadeOut() + scaleOut(targetScale = .96f),
             modifier = Modifier.align(Alignment.BottomCenter).displayCutoutPadding()
-                .padding(horizontal = 12.dp).padding(bottom = if (merged) 158.dp else 100.dp)
+                .padding(horizontal = 12.dp).padding(bottom = if (merged) 153.dp else 93.dp)
         ) {
             if (previewPoint != null && previewStream != null) {
                 CombinedSeekPreview(
@@ -726,41 +714,22 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = skip != null && error == null && !pipMode &&
-                !controlsLocked && pendingSeek == null &&
-                settingsPage == null,
+            visible = showSkip && !controls,
             enter = fadeIn(), exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd)
-                .displayCutoutPadding().padding(end = 20.dp, bottom = if (merged) 157.dp else 101.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).displayCutoutPadding()
+                .padding(end = 16.dp, bottom = 18.dp)
         ) {
-            FilledTonalButton(
-                onClick = {
-                    if (skip != null) {
-                        if (merged && skip === activeEnding &&
-                            currentIndex < queue.lastIndex &&
-                            skip.stopMs >= (active.details?.durationMs ?: Long.MAX_VALUE) - 2_000L
-                        ) player.seekToNextMediaItem()
-                        else player.seekTo(skip.stopMs)
-                    }
-                },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 3.dp),
-                modifier = Modifier.height(35.dp),
-                shape = RoundedCornerShape(11.dp)
-            ) {
-                Icon(Icons.Rounded.SkipNext, null, Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(skipText, fontSize = 11.sp)
-            }
+            SegmentSkipButton(skipText, onSkip)
         }
 
         AnimatedVisibility(
-            visible = revealNext && error == null && !pipMode &&
+            visible = revealNext && !showSkip && error == null && !pipMode &&
                 !controlsLocked && pendingSeek == null &&
                 settingsPage == null,
             enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 3 }),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(top = 54.dp, end = 17.dp)
+            modifier = Modifier.align(if (controls) Alignment.CenterEnd else Alignment.BottomEnd)
+                .displayCutoutPadding().padding(end = 16.dp, bottom = 14.dp)
         ) {
             if (nextStream != null) {
                 Row(
@@ -835,5 +804,18 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SegmentSkipButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.height(40.dp),
+        shape = RoundedCornerShape(20.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp)
+    ) {
+        Icon(Icons.Rounded.SkipNext, null, Modifier.size(17.dp))
+        Text(text, Modifier.padding(start = 5.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
