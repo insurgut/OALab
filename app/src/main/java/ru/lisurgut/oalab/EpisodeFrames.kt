@@ -265,7 +265,8 @@ object EpisodeFrames {
 
 @Composable
 fun AnimatedEpisodePreview(
-    stream: StreamVariant, modifier: Modifier = Modifier, active: Boolean = true
+    stream: StreamVariant, modifier: Modifier = Modifier, active: Boolean = true,
+    contentScale: ContentScale = ContentScale.Fit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val frames = remember(stream.url) {
@@ -303,7 +304,7 @@ fun AnimatedEpisodePreview(
                 if (frame != null) Image(
                     bitmap = frame.asImageBitmap(),
                     contentDescription = "Кадр серии " + stream.episode,
-                    contentScale = ContentScale.Fit,
+                    contentScale = contentScale,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -311,7 +312,7 @@ fun AnimatedEpisodePreview(
             AsyncImage(
                 model = stream.details?.previewUrl,
                 contentDescription = "Кадр серии " + stream.episode,
-                contentScale = ContentScale.Fit,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
         }
