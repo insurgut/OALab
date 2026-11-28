@@ -1,33 +1,22 @@
 package ru.lisurgut.oalab
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.Canvas
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.util.Rational
-import android.os.Build
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.media3.session.MediaSession
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,11 +38,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlin.math.roundToLong
+import kotlin.math.roundToInt
 
 private fun mediaItem(variant: StreamVariant): MediaItem {
     val builder = MediaItem.Builder().setUri(variant.url)
@@ -95,16 +86,21 @@ fun PlayerScreen(
 
     var applied by remember { mutableStateOf(emptyList<StreamVariant>()) }
     var appliedMerged by remember { mutableStateOf(false) }
+    var appliedRequestUrl by remember { mutableStateOf("") }
     var appliedAnime by remember { mutableStateOf("") }
     var currentIndex by remember { mutableIntStateOf(0) }
     var oldMediaIndex by remember { mutableIntStateOf(0) }
     var time by remember { mutableLongStateOf(0L) }
     var length by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
+    var ended by remember { mutableStateOf(false) }
     var controlsLocked by remember { mutableStateOf(false) }
     var pendingSeek by remember { mutableStateOf<Long?>(null) }
-    var modeOptions by remember { mutableStateOf(false) }
-    var qualityMenu by remember { mutableStateOf(false) }
+    var settingsPage by remember { mutableStateOf<PlayerSetting?>(null) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var volume by remember { mutableFloatStateOf(1f) }
+    var muted by remember { mutableStateOf(false) }
+    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var lastGestureSeek by remember { mutableLongStateOf(0L) }
     var gestureHint by remember { mutableStateOf("") }
     var gestureCount by remember { mutableIntStateOf(0) }
@@ -116,6 +112,7 @@ fun PlayerScreen(
     var playedBefore by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(false) }
     var bufferAheadMs by remember { mutableLongStateOf(0L) }
+    var bufferedPosition by remember { mutableLongStateOf(0L) }
     var controls by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var suppressedNext by remember { mutableStateOf(false) }
@@ -125,7 +122,7 @@ fun PlayerScreen(
     val episode = active.episode
     val episodeQualities = streams.filter { it.episode == episode && it.url.isNotBlank() }
         .distinctBy { it.popularity }.sortedByDescending { it.popularity }
-    val recordedDurations = remember { mutableStateMapOf<Int, Long>() }
+    val recordedDurations = remember(request.anime.id) { mutableStateMapOf<Int, Long>() }
     val durations = queue.map { item ->
         // Media3's measured time overrides imperfect metadata after an item loads.
         recordedDurations[item.episode]?.takeIf { it > 0L }
@@ -147,8 +144,10 @@ fun PlayerScreen(
         onFullscreen(true)
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
                 if (isPlaying) playedBefore = true
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playing = playWhenReady
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val nextIndex = player.currentMediaItemIndex.coerceAtLeast(0)
@@ -161,7 +160,7 @@ fun PlayerScreen(
                 }
                 oldMediaIndex = nextIndex
                 currentIndex = nextIndex
-                controls = false
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && settingsPage == null) controls = false
                 suppressedNext = false
                 tried.clear()
             }
@@ -170,6 +169,7 @@ fun PlayerScreen(
             }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                ended = state == Player.STATE_ENDED
                 if (state == Player.STATE_BUFFERING && playedBefore &&
                     !library.dataSaver && library.videoQuality == 0) {
                     rebufferCount++
@@ -253,8 +253,8 @@ fun PlayerScreen(
         val oldStream = applied.getOrNull(player.currentMediaItemIndex)
         val sameAnime = appliedAnime == request.anime.id
         val continuePlayback = if (sameAnime) player.playWhenReady else true
-        val toggleOnly = sameAnime && appliedMerged != merged
-        val desiredEpisode = if (toggleOnly) oldStream?.episode ?: request.episode
+        val keepEpisode = sameAnime && (appliedMerged != merged || appliedRequestUrl == request.stream.url)
+        val desiredEpisode = if (keepEpisode) oldStream?.episode ?: request.episode
             else request.episode
         val savedPosition = if (sameAnime && oldStream?.episode == desiredEpisode) {
             player.currentPosition.coerceAtLeast(0L)
@@ -267,6 +267,7 @@ fun PlayerScreen(
         val start = queue.indexOfFirst { it.episode == desiredEpisode }.coerceAtLeast(0)
         applied = queue
         appliedAnime = request.anime.id
+        appliedRequestUrl = request.stream.url
         appliedMerged = merged
         currentIndex = start
         oldMediaIndex = start
@@ -286,13 +287,14 @@ fun PlayerScreen(
         pendingSeek = null
     }
 
-    LaunchedEffect(player, episode) {
+    LaunchedEffect(player, episode, merged, active.url) {
         var tick = 0
         while (isActive) {
             val position = player.currentPosition.coerceAtLeast(0L)
             time = position
             length = player.duration.takeIf { it > 0L } ?: 0L
             bufferAheadMs = player.totalBufferedDuration.coerceAtLeast(0L)
+            bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
             if (length > 0L) recordedDurations[episode] = length
 
             val window = active.details
@@ -342,9 +344,9 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(
-        controls, request.stream.url, controlsLocked, modeOptions, qualityMenu, pendingSeek
+        controls, request.stream.url, controlsLocked, settingsPage, pendingSeek, error
     ) {
-        if (controls && !controlsLocked && !modeOptions && !qualityMenu &&
+        if (controls && !controlsLocked && settingsPage == null &&
             pendingSeek == null && error == null) {
             delay(4_000)
             controls = false
@@ -401,26 +403,33 @@ fun PlayerScreen(
     val gestureLayer = PlayerGestureLayer(
         playerKey = request.anime.id,
         seekSeconds = library.seekSeconds,
-        onTap = { if (!controlsLocked) controls = !controls },
+        onTap = {
+            if (!controlsLocked) {
+                if (settingsPage != null) settingsPage = null else controls = !controls
+            }
+        },
         onSeek = seekGesture,
         onHold = { held ->
             speedBoost = held
-            player.setPlaybackSpeed(if (held) 2f else 1f)
+            player.setPlaybackSpeed(if (held) 2f else playbackSpeed)
         },
         enabled = !controlsLocked && !pipMode
     )
 
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        val hudHeight = maxHeight
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
                     keepScreenOn = true
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     this.player = player
                 }
             },
-            update = { it.player = player },
+            update = {
+                it.player = player
+                it.resizeMode = resizeMode
+            },
             modifier = Modifier.fillMaxSize()
         )
         if (!pipMode) Box(gestureLayer)
@@ -459,7 +468,7 @@ fun PlayerScreen(
             )
         }
 
-        if (speedBoost && !pipMode && !modeOptions) {
+        if (speedBoost && !pipMode && settingsPage == null) {
             Text(
                 "2×", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                 modifier = Modifier.align(Alignment.TopCenter)
@@ -479,12 +488,12 @@ fun PlayerScreen(
                 )
             ))
             Row(
-                Modifier.align(Alignment.TopStart).fillMaxWidth()
-                    .padding(start = 9.dp, end = 18.dp, top = 6.dp),
+                Modifier.align(Alignment.TopStart).fillMaxWidth().displayCutoutPadding()
+                    .padding(start = 9.dp, end = 18.dp, top = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, "Назад", tint = Color.White,
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = Color.White,
                         modifier = Modifier.size(21.dp))
                 }
                 Spacer(Modifier.width(6.dp))
@@ -499,69 +508,23 @@ fun PlayerScreen(
                     "Серия " + episode + if (merged) " · вместе" else "",
                     color = Color.White.copy(alpha = .8f), fontSize = 10.sp
                 )
-                Spacer(Modifier.width(5.dp))
-                Row(
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = .12f))
-                        .clickable {
-                            controls = true
-                            modeOptions = false
-                            qualityMenu = !qualityMenu
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (library.videoQuality == 0) "Авто " + active.popularity + "p"
-                        else active.popularity.toString() + "p",
-                        color = Color.White, fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Icon(Icons.Rounded.KeyboardArrowDown,
-                        "Выбрать качество", tint = Color.White,
-                        modifier = Modifier.size(15.dp))
-                }
-                Box(
-                    Modifier.size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .combinedClickable(
-                            onClick = {
-                                modeOptions = false
-                                qualityMenu = false
-                                library.updateMergeEpisodes(!merged)
-                            },
-                            onLongClick = {
-                                controls = true
-                                qualityMenu = false
-                                modeOptions = !modeOptions
-                            },
-                            onLongClickLabel = "Выбрать обычный или непрерывный просмотр"
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (merged) Icons.Rounded.QueuePlayNext else Icons.Rounded.PlaylistPlay,
-                        if (merged) "Непрерывный просмотр · зажми для выбора"
-                        else "Обычный просмотр · зажми для выбора",
-                        tint = if (merged) MaterialTheme.colorScheme.primary
-                            else Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+                Spacer(Modifier.width(9.dp))
                 IconButton(
                     onClick = {
                         controlsLocked = !controlsLocked
+                        settingsPage = null
+                        pendingSeek = null
                         controls = true
                     },
-                    modifier = Modifier.size(31.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         if (controlsLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                         if (controlsLocked) "Разблокировать" else "Заблокировать",
-                        tint = Color.White, modifier = Modifier.size(18.dp)
+                        tint = Color.White, modifier = Modifier.size(19.dp)
                     )
                 }
-                if (Build.VERSION.SDK_INT >= 26 && library.enablePip) {
+                if (library.enablePip && !controlsLocked) {
                     IconButton(
                         onClick = {
                             val activity = context as? Activity
@@ -571,138 +534,175 @@ fun PlayerScreen(
                                         PictureInPictureParams.Builder()
                                             .setAspectRatio(Rational(16, 9)).build()
                                     )
-                                } catch (_: Exception) { }
+                                } catch (_: IllegalStateException) { }
                             }
                         },
-                        modifier = Modifier.size(31.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(Icons.Rounded.PictureInPictureAlt, "Картинка в картинке",
-                            tint = Color.White, modifier = Modifier.size(18.dp))
+                            tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 }
             }
 
-            if (!controlsLocked && pendingSeek == null &&
-                !modeOptions && !qualityMenu) Row(
-                Modifier.align(Alignment.Center)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, Color.White.copy(alpha = .2f), RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = .7f)),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.width(64.dp).height(42.dp).clickable {
-                    seek(displayedPosition - library.seekSeconds * 1_000L)
-                }, contentAlignment = Alignment.Center) {
-                    Text("−" + library.seekSeconds + "с", color = Color.White,
-                        fontSize = 12.sp)
-                }
-                Box(
-                    Modifier.width(154.dp).height(42.dp)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .combinedClickable(
-                            onClick = {
-                                if (player.isPlaying) player.pause() else player.play()
-                            },
-                            onLongClick = {
-                                controls = true
-                                modeOptions = !modeOptions
-                            },
-                            onLongClickLabel = "Выбрать режим просмотра"
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (playing) "Пауза" else "Воспроизведение",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            if (playing) "Пауза" else "Смотреть",
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp
-                        )
-                    }
-                }
-                Box(Modifier.width(64.dp).height(42.dp).clickable {
-                    seek(displayedPosition + library.seekSeconds * 1_000L)
-                }, contentAlignment = Alignment.Center) {
-                    Text("+" + library.seekSeconds + "с", color = Color.White,
-                        fontSize = 12.sp)
-                }
-            }
             if (!controlsLocked) {
-                CombinedTimelineBar(
-                    merged = merged,
-                    queue = queue,
-                    durations = durations,
-                    activeIndex = currentIndex,
-                    positionMs = time,
-                    durationMs = length,
-                    pendingSeek = pendingSeek,
-                    onPreview = { target ->
-                        pendingSeek = target
-                        controls = true
-                    },
-                    onCommit = {
-                        pendingSeek?.let { seek(it) }
-                        pendingSeek = null
-                    },
-                    onSeek = { chapterStart ->
-                        pendingSeek = null
-                        seek(chapterStart)
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp)
-                )
-            }
-
-        }
-
-        AnimatedVisibility(
-            visible = qualityMenu && !pipMode && !controlsLocked,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(top = 51.dp, end = 37.dp)
-        ) {
-            PlayerQualityPanel(
-                available = episodeQualities.map { it.popularity },
-                preference = library.videoQuality,
-                current = active.popularity,
-                onSelect = { chosen ->
-                    library.updateVideoQuality(chosen)
-                    qualityMenu = false
-                    val selected = library.selectQuality(
-                        streams.filter { it.episode == episode }
-                    )
-                    if (selected != null && selected.url != active.url) {
-                        selectedCallback(selected)
+                if (pendingSeek == null) {
+                    val railHeight = (hudHeight - (if (merged) 213.dp else 155.dp))
+                        .coerceIn(56.dp, 235.dp)
+                    PlayerSettingsRail(
+                        selected = settingsPage,
+                        onSelect = { settingsPage = it },
+                        modifier = Modifier.align(Alignment.TopStart)
+                            .displayCutoutPadding().padding(start = 10.dp, top = 48.dp).height(railHeight)
+                    ) { tab ->
+                        when (tab) {
+                            PlayerSetting.Quality -> {
+                                Text("Сейчас " + active.popularity + "p", style = MaterialTheme.typography.bodySmall)
+                                PlayerSettingChoices(
+                                    listOf(0) + episodeQualities.map { it.popularity }.filter { it in setOf(480, 720, 1080) },
+                                    library.videoQuality,
+                                    label = { if (it == 0) "Авто" else it.toString() + "p" }
+                                ) { chosen ->
+                                    library.updateVideoQuality(chosen)
+                                    library.selectQuality(episodeQualities)?.let { if (it.url != active.url) selectedCallback(it) }
+                                }
+                            }
+                            PlayerSetting.Speed -> PlayerSettingChoices(
+                                listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f), playbackSpeed,
+                                label = { it.toString().removeSuffix(".0") + "×" }
+                            ) {
+                                playbackSpeed = it
+                                player.setPlaybackSpeed(it)
+                            }
+                            PlayerSetting.Size -> PlayerSettingChoices(
+                                listOf(
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                                    AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                ), resizeMode,
+                                label = {
+                                    when (it) {
+                                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Заполнить"
+                                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Растянуть"
+                                        else -> "Вписать"
+                                    }
+                                }
+                            ) { resizeMode = it }
+                            PlayerSetting.Episodes -> {
+                                PlayerSettingSwitch("Непрерывный просмотр", merged) { enabled ->
+                                    if (!enabled && active.episode != request.episode) selectedCallback(active)
+                                    library.updateMergeEpisodes(enabled)
+                                }
+                                if (!merged) PlayerSettingSwitch("Автопереход", library.autoplay, library::updateAutoplay)
+                            }
+                            PlayerSetting.Skip -> {
+                                PlayerSettingSwitch("Пропускать опенинг", library.skipOpenings, library::updateSkipOpenings)
+                                PlayerSettingSwitch("Пропускать эндинг", library.skipEndings, library::updateSkipEndings)
+                            }
+                            PlayerSetting.Seek -> PlayerSettingChoices(
+                                listOf(5, 10, 15, 20, 30), library.seekSeconds,
+                                label = { it.toString() + " с" }, onSelect = library::setSeek
+                            )
+                            PlayerSetting.Sound -> {
+                                PlayerSettingSwitch("Без звука", muted) {
+                                    muted = it
+                                    player.volume = if (it) 0f else volume
+                                }
+                                Text("Громкость " + (volume * 100).roundToInt() + "%", style = MaterialTheme.typography.bodySmall)
+                                Slider(value = volume, onValueChange = {
+                                    volume = it
+                                    if (!muted) player.volume = it
+                                })
+                            }
+                            PlayerSetting.Traffic -> PlayerSettingSwitch("Экономить трафик", library.dataSaver) { enable ->
+                                library.updateDataSaver(enable)
+                                if (library.videoQuality == 0) {
+                                    library.selectQuality(episodeQualities)?.let { if (it.url != active.url) selectedCallback(it) }
+                                }
+                            }
+                        }
                     }
-                },
-                modifier = Modifier.width(227.dp)
-            )
-        }
+                }
 
-        AnimatedVisibility(
-            visible = modeOptions && !pipMode && !controlsLocked,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 49.dp)
-        ) {
-            PlaybackModeStrip(
-                continuous = merged,
-                onChoose = { selected ->
-                    modeOptions = false
-                    pendingSeek = null
-                    library.updateMergeEpisodes(selected)
-                },
-                modifier = Modifier.width(314.dp),
-                darkOverlay = true
-            )
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().displayCutoutPadding().padding(bottom = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (merged) {
+                        TimelineEpisodeCards(
+                            queue, durations, currentIndex, previewPoint?.index,
+                            slideshows = !library.dataSaver,
+                            onSelect = { index ->
+                                if (index in 0 until player.mediaItemCount) {
+                                    pendingSeek = null
+                                    player.seekTo(index, 0L)
+                                    currentIndex = index
+                                    time = 0L
+                                    controls = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = { seek(displayedPosition - library.seekSeconds * 1_000L) },
+                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 13.dp)
+                        ) {
+                            Icon(Icons.Rounded.Replay, null, Modifier.size(17.dp))
+                            Text("−" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                        }
+                        Box(
+                            Modifier.size(width = 81.dp, height = 43.dp)
+                                .clip(RoundedCornerShape(17.dp)).background(MaterialTheme.colorScheme.primary)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onLongClickLabel = "Режим просмотра",
+                                    onLongClick = { settingsPage = PlayerSetting.Episodes },
+                                    onClick = {
+                                        if (player.playbackState == Player.STATE_ENDED) {
+                                            player.seekToDefaultPosition(0)
+                                            player.play()
+                                        } else if (player.playWhenReady) player.pause()
+                                        else player.play()
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(if (playing && !ended) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                if (playing && !ended) "Пауза" else "Воспроизведение", Modifier.size(25.dp),
+                                tint = MaterialTheme.colorScheme.onPrimary)
+                        }
+                        FilledTonalButton(
+                            onClick = { seek(displayedPosition + library.seekSeconds * 1_000L) },
+                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 13.dp)
+                        ) {
+                            Icon(Icons.Rounded.Forward, null, Modifier.size(17.dp))
+                            Text("+" + library.seekSeconds + " с", Modifier.padding(start = 4.dp), fontSize = 11.sp)
+                        }
+                    }
+                    CombinedTimelineBar(
+                        queue = queue,
+                        activeIndex = currentIndex,
+                        positionMs = displayedPosition,
+                        durationMs = displayDuration,
+                        bufferedPositionMs = if (merged && completeDuration > 0L) episodeOffset + bufferedPosition else bufferedPosition,
+                        chapterBoundaries = if (merged) EpisodeTimeline.boundaryFractions(durations) else emptyList(),
+                        combined = merged && completeDuration > 0L,
+                        pendingSeek = pendingSeek,
+                        onPreview = { pendingSeek = it },
+                        onCommit = {
+                            pendingSeek?.let(seek)
+                            pendingSeek = null
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -710,8 +710,8 @@ fun PlayerScreen(
                 !pipMode && !controlsLocked,
             enter = fadeIn() + scaleIn(initialScale = .94f),
             exit = fadeOut() + scaleOut(targetScale = .96f),
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = if (merged && completeDuration > 0L) 100.dp else 71.dp)
+            modifier = Modifier.align(Alignment.BottomCenter).displayCutoutPadding()
+                .padding(horizontal = 12.dp).padding(bottom = if (merged) 158.dp else 100.dp)
         ) {
             if (previewPoint != null && previewStream != null) {
                 CombinedSeekPreview(
@@ -728,10 +728,10 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = skip != null && error == null && !pipMode &&
                 !controlsLocked && pendingSeek == null &&
-                !modeOptions && !qualityMenu,
+                settingsPage == null,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 76.dp)
+                .displayCutoutPadding().padding(end = 20.dp, bottom = if (merged) 157.dp else 101.dp)
         ) {
             FilledTonalButton(
                 onClick = {
@@ -756,7 +756,7 @@ fun PlayerScreen(
         AnimatedVisibility(
             visible = revealNext && error == null && !pipMode &&
                 !controlsLocked && pendingSeek == null &&
-                !modeOptions && !qualityMenu,
+                settingsPage == null,
             enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 3 }),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopEnd)
