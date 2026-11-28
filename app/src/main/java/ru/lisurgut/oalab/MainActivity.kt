@@ -1,9 +1,6 @@
 package ru.lisurgut.oalab
 
 import android.content.pm.ActivityInfo
-import android.os.Build
-import android.app.PictureInPictureParams
-import android.util.Rational
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -32,33 +29,27 @@ class MainActivity : ComponentActivity() {
     private var pipMode by mutableStateOf(false)
     private var playerOpen = false
 
-    private fun configurePip(enabled: Boolean) {
-        playerOpen = enabled
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            setPictureInPictureParams(
-                PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .setAutoEnterEnabled(enabled)
-                    .build()
-            )
-        }
+    internal val playbackSystem by lazy { PlayerSystemControls(this) }
+
+    override fun onStart() {
+        super.onStart()
+        playbackSystem.onStart()
+    }
+
+    override fun onStop() {
+        playbackSystem.onStop()
+        super.onStop()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT in 26..30 && playerOpen && !isInPictureInPictureMode) {
-            try {
-                enterPictureInPictureMode(
-                    PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9)).build()
-                )
-            } catch (_: Exception) { }
-        }
+        playbackSystem.enterAutomaticallyOnLegacyAndroid()
     }
 
     override fun onPictureInPictureModeChanged(active: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(active, config)
         pipMode = active
+        playbackSystem.onPictureInPictureChanged(active)
         requestedOrientation = if (active) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         else if (playerOpen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -91,7 +82,7 @@ class MainActivity : ComponentActivity() {
                     pipMode = pipMode,
                     fullscreen = { enabled ->
                         immersivePlayer = enabled
-                        configurePip(enabled && library.enablePip)
+                        playerOpen = enabled
                         if (!pipMode) {
                             requestedOrientation = if (enabled)
                                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -127,6 +118,7 @@ private fun OALabApp(
     var watch by remember { mutableStateOf<WatchRequest?>(null) }
     var updatesOpen by remember { mutableStateOf(false) }
     var updateScan by remember { mutableStateOf(UpdateScan()) }
+    var updateChecking by remember { mutableStateOf(false) }
     var updateRefresh by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -137,7 +129,11 @@ private fun OALabApp(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var first = true
             while (isActive) {
-                updateScan = OAlabUpdates.check(context, force = first && updateRefresh > 0)
+                try {
+                    updateScan = OAlabUpdates.check(context, force = first && updateRefresh > 0)
+                } finally {
+                    updateChecking = false
+                }
                 first = false
                 delay(5_000)
             }
@@ -193,9 +189,12 @@ private fun OALabApp(
 
     when {
         updatesOpen -> {
-            UpdatesScreen(scan = updateScan,
+            UpdatesScreen(scan = updateScan, checking = updateChecking,
                 onBack = { updatesOpen = false },
-                onRescan = { updateRefresh++ })
+                onRescan = {
+                    updateChecking = true
+                    updateRefresh++
+                })
         }
         playback != null -> {
             val active = playback!!

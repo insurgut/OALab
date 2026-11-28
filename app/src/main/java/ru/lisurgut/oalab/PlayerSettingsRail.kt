@@ -1,6 +1,7 @@
 package ru.lisurgut.oalab
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -25,11 +26,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal enum class PlayerSetting(val title: String, val icon: ImageVector) {
     About("Об аниме", Icons.Rounded.Info),
@@ -41,9 +44,12 @@ internal enum class PlayerSetting(val title: String, val icon: ImageVector) {
     Seek("Перемотка", Icons.Rounded.FastForward),
     Sound("Звук", Icons.Rounded.VolumeUp),
     Traffic("Экономия трафика", Icons.Rounded.DataSaverOn),
+    Background("Фон и блокировка", Icons.Rounded.ScreenLockPortrait),
+    Pip("Картинка в картинке", Icons.Rounded.PictureInPictureAlt),
     Controls("Управление", Icons.Rounded.LockOpen)
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlayerSettingsRail(
     selected: PlayerSetting?,
@@ -61,20 +67,48 @@ internal fun PlayerSettingsRail(
         if (selected != null && selected.ordinal != pager.currentPage) pager.animateScrollToPage(selected.ordinal)
     }
     PagerScrollHaptics(pager)
+    val slider = rememberSliderState(value = pager.currentPage.toFloat(), valueRange = 0f..tabs.lastIndex.toFloat(),
+        steps = tabs.size - 2)
+    val sliderInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(pager.currentPage) { slider.value = pager.currentPage.toFloat() }
+    SideEffect {
+        slider.onValueChange = { value ->
+            val index = value.roundToInt().coerceIn(tabs.indices)
+            slider.value = index.toFloat()
+            if (selected != null) onSelect(null)
+            if (index != pager.currentPage) pager.requestScrollToPage(index)
+        }
+    }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val paneHeight = maxHeight
         val side = ((paneHeight - 32.dp) / 3).coerceIn(18.dp, 46.dp)
         val gap = 8.dp
         val edge = ((paneHeight - side) / 2 / (side + gap)).coerceAtLeast(.55f)
-        val paneWidth = (maxWidth - 60.dp).coerceIn(0.dp, 312.dp)
+        val railWidth by animateDpAsState(
+            if (selected != null) (maxWidth * .36f).coerceIn(86.dp, 156.dp) else 53.dp,
+            tween(245, easing = FastOutSlowInEasing), label = "Player setting width"
+        )
+        val paneWidth = (maxWidth - railWidth - 38.dp).coerceIn(0.dp, 312.dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
+            VerticalSlider(
+                state = slider,
+                interactionSource = sliderInteraction,
+                modifier = Modifier.width(24.dp).fillMaxHeight(.83f).semantics {
+                    contentDescription = "Прокрутка настроек плеера"
+                },
+                thumb = {
+                    Box(Modifier.size(width = 12.dp, height = 5.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+                },
+                track = { SliderDefaults.Track(sliderState = it, modifier = Modifier.width(4.dp)) }
+            )
             VerticalPager(
                 state = pager,
-                modifier = Modifier.width(53.dp).fillMaxHeight(),
+                modifier = Modifier.width(railWidth).fillMaxHeight(),
                 contentPadding = PaddingValues(vertical = (paneHeight - side) / 2),
                 pageSize = PageSize.Fixed(side),
                 pageSpacing = gap,
@@ -102,34 +136,47 @@ internal fun PlayerSettingsRail(
                     label = "Player setting color"
                 )
                 val shape = RoundedCornerShape(percent = rounded.toInt())
-                Box(
-                    Modifier.size(side)
-                        .graphicsLayer {
-                            val depth = abs(index - pager.currentPage - pager.currentPageOffsetFraction)
-                            val scale = 1f - .06f * depth.coerceAtMost(2f)
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = ((edge - depth) / .28f).coerceIn(0f, 1f)
-                        }
-                        .clip(shape).background(tint)
-                        .then(if (visible) Modifier.semantics { this.selected = opened }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Button,
-                                onClick = { onSelect(if (opened) null else tab) }
+                val foreground = when {
+                    opened -> scheme.onPrimary
+                    focused -> scheme.onPrimaryContainer
+                    else -> scheme.onSurface
+                }
+                val width by animateDpAsState(if (opened) railWidth else side, tween(220), label = "Setting label")
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    Row(
+                        Modifier.width(width).height(side)
+                            .graphicsLayer {
+                                val depth = abs(index - pager.currentPage - pager.currentPageOffsetFraction)
+                                val scale = 1f - .06f * depth.coerceAtMost(2f)
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = ((edge - depth) / .28f).coerceIn(0f, 1f)
+                            }
+                            .clip(shape).background(tint)
+                            .then(if (visible) Modifier.semantics { this.selected = opened }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { onSelect(if (opened) null else tab) }
+                                )
+                            else Modifier),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.width(side).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                tab.icon, tab.title.takeIf { visible && !opened },
+                                Modifier.size(minOf(side * .52f, 22.dp)), tint = foreground
                             )
-                        else Modifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        tab.icon, tab.title.takeIf { visible }, Modifier.size(minOf(side * .52f, 22.dp)),
-                        tint = when {
-                            opened -> scheme.onPrimary
-                            focused -> scheme.onPrimaryContainer
-                            else -> scheme.onSurface
                         }
-                    )
+                        if (opened && width > side + 8.dp) {
+                            Text(
+                                tab.title, Modifier.padding(end = 8.dp), color = foreground,
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
             if (selected != null) {
@@ -146,7 +193,6 @@ internal fun PlayerSettingsRail(
                                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(selected.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 content(selected)
                             }
                         }
@@ -182,4 +228,10 @@ internal fun PlayerSettingSwitch(label: String, value: Boolean, onChange: (Boole
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         Switch(checked = value, onCheckedChange = onChange)
     }
+}
+
+
+@Composable
+internal fun PlayerOptionSwitch(library: LocalLibrary, option: PlaybackOption) {
+    PlayerSettingSwitch(option.title, library.playbackOption(option)) { library.updatePlaybackOption(option, it) }
 }
