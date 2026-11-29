@@ -17,6 +17,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import androidx.lifecycle.Lifecycle
@@ -154,6 +155,8 @@ private fun OALabApp(
                 homeCatalog = result
                 library.saveCache(result)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             loadError = error.localizedMessage ?: "Каталог временно недоступен"
             if (catalog.isEmpty()) catalog = library.cachedCatalog()
@@ -262,9 +265,9 @@ private fun OALabApp(
                         onYears = { a, b -> fromYear = a; toYear = b; page = 1 },
                         loading = loading, error = loadError, onOpen = openAnime,
                         onPlay = playOrOpen, onMore = { if (!loading) page++ },
-                        onRetry = { refreshKey++ }
+                        onRetry = { refreshKey++ }, modifier = Modifier.padding(innerPadding)
                     )
-                    2 -> PlumLibraryScreen(library, openAnime, playOrOpen)
+                    2 -> PlumLibraryScreen(library, openAnime, playOrOpen, Modifier.padding(innerPadding))
                     3 -> RecommendationsScreen(library = library, onOpen = openAnime)
                     else -> SettingsScreen(
                         library = library, onReload = { refreshKey++ },

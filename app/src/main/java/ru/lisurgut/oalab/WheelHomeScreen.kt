@@ -1,10 +1,6 @@
 package ru.lisurgut.oalab
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -25,9 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -37,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.graphics.shapes.Morph
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -139,76 +132,46 @@ fun WheelHomeScreen(
             .takeIf { position -> position > 0L } ?: it.lastPosition
     } ?: 0L
 
-    BoxWithConstraints(modifier.fillMaxSize().background(Ink).statusBarsPadding()) {
-        // Schedule starts after the first screen. The wheel stays above the dock.
-        val fontScale = LocalDensity.current.fontScale
-        val stageHeight = maxHeight.coerceAtLeast(560.dp + 160.dp * (fontScale - 1f).coerceAtLeast(0f))
-        val wheelHeight = (stageHeight * .30f).coerceIn(164.dp, 228.dp)
-        val watchTop = if (last == null) stageHeight * .30f else (stageHeight * .16f).coerceAtLeast(72.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().height(stageHeight)) {
-                HomeGlow(Modifier.matchParentSize())
-                Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-                    Text(
-                        "OA Lab", Modifier.align(Alignment.Center), color = Paper,
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                        letterSpacing = (-.6).sp
-                    )
-                    IconButton(onClick = onCatalogue, modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Icon(Icons.Rounded.Search, "Поиск аниме", tint = Paper)
-                    }
-                }
-                Column(Modifier.fillMaxWidth().offset(y = watchTop)) {
-                    if (anime != null) HomeCharacterStrip(anime)
-                    ContinueWatchingCard(
-                        entry = last,
-                        positionMs = positionMs,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                        onPlay = onPlay,
-                        onCatalogue = onCatalogue
-                    )
-                }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Рекомендации на сегодня", Modifier.weight(1f), color = Paper,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        FilledTonalIconButton(onClick = shuffle, enabled = ranked.size > 1) {
-                            Icon(Icons.Rounded.Shuffle, "Встряхнуть рекомендации")
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().height(wheelHeight), contentAlignment = Alignment.Center) {
-                        if (picks.isEmpty()) {
-                            when {
-                                loading -> CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
-                                failed -> TextButton(onClick = { retry++ }) {
-                                    Text("Не удалось загрузить · Повторить")
-                                }
-                                else -> TextButton(onClick = onCatalogue) {
-                                    Text("Открыть каталог")
-                                }
-                            }
-                        } else {
-                            Crossfade(
-                                targetState = picks, animationSpec = tween(260),
-                                label = "Рекомендации на сегодня"
-                            ) { titles ->
-                                RecommendationWheel(titles, day, round, onOpen)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Box(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 20.dp)) {
-                UpcomingScheduleSection(library = library, onOpen = onOpen)
+    Column(modifier.fillMaxSize().background(Ink).statusBarsPadding().verticalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+            Text(
+                "OA Lab", Modifier.align(Alignment.BottomCenter).padding(bottom = if (anime == null) 8.dp else 1.dp), color = Paper,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+            )
+            IconButton(onClick = onCatalogue, modifier = Modifier.align(Alignment.CenterEnd)) {
+                Icon(Icons.Rounded.Search, "Поиск аниме", tint = Paper)
             }
         }
+        if (anime != null) HomeCharacterStrip(anime)
+        ContinueWatchingCard(
+            entry = last, positionMs = positionMs,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            onPlay = onPlay, onCatalogue = onCatalogue
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Рекомендации на сегодня", Modifier.weight(1f), color = Paper,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold
+            )
+            IconButton(onClick = shuffle, enabled = ranked.size > 1) {
+                Icon(Icons.Rounded.Shuffle, "Встряхнуть рекомендации")
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(162.dp), contentAlignment = Alignment.Center) {
+            if (picks.isEmpty()) {
+                when {
+                    loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    failed -> TextButton(onClick = { retry++ }) { Text("Повторить загрузку") }
+                    else -> TextButton(onClick = onCatalogue) { Text("Открыть каталог") }
+                }
+            } else {
+                key(day, round) { RecommendationWheel(picks, day, round, onOpen) }
+            }
+        }
+        UpcomingScheduleSection(library, onOpen, Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp))
     }
 }
 
@@ -220,7 +183,7 @@ private fun ContinueWatchingCard(
     onPlay: (Anime) -> Unit,
     onCatalogue: () -> Unit
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(23.dp)
     val scheme = MaterialTheme.colorScheme
     val image = entry?.anime?.let { it.banner.ifBlank { it.cover } }.orEmpty()
     val hasArtwork = image.startsWith("http")
@@ -231,7 +194,6 @@ private fun ContinueWatchingCard(
     Box(
         modifier.clip(shape)
             .background(scheme.primaryContainer)
-            .border(1.dp, if (hasArtwork) Color.White.copy(alpha = .16f) else scheme.outlineVariant, shape)
             .clickable(role = Role.Button, onClick = action)
     ) {
         if (hasArtwork) {
@@ -247,8 +209,8 @@ private fun ContinueWatchingCard(
             )
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 142.dp)
-                .padding(start = 19.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 110.dp)
+                .padding(start = 19.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -290,27 +252,8 @@ private fun ContinueWatchingCard(
 }
 
 @Composable
-private fun HomeGlow(modifier: Modifier) {
-    val color = MaterialTheme.colorScheme.primary
-    val pale = Ink.luminance() > .5f
-    Box(
-        modifier.background(
-            Brush.verticalGradient(
-                0f to color.copy(alpha = if (pale) .12f else .22f),
-                .22f to color.copy(alpha = if (pale) .16f else .28f),
-                .48f to color.copy(alpha = if (pale) .09f else .14f),
-                .65f to color.copy(alpha = if (pale) .025f else .04f),
-                .80f to Color.Transparent,
-                1f to Color.Transparent
-            )
-        )
-    )
-}
-
-@Composable
 private fun RecommendationWheel(titles: List<Anime>, day: Long, round: Int, onOpen: (Anime) -> Unit) {
-    val silhouettes = remember(day) { recommendationSilhouettes.shuffled(Random(day)) }
-    val shapeCount = silhouettes.size
+    val shapes = remember(day) { ArtworkShapes(recommendationSilhouettes.shuffled(Random(day))) }
     val repeats = if (titles.size >= 3) 1_000 else 1
     val pager = rememberPagerState(initialPage = titles.size * (repeats / 2)) {
         titles.size * repeats
@@ -331,20 +274,10 @@ private fun RecommendationWheel(titles: List<Anime>, day: Long, round: Int, onOp
             key = { "${it / titles.size}:${titles[it % titles.size].id}" }
         ) { index ->
             val anime = titles[index % titles.size]
-            val seed = day xor anime.id.hashCode().toLong()
-            val color = remember(seed) { Random(seed).nextInt(8) }
-            val shapeIndex = (index % titles.size + round % shapeCount) % shapeCount
-            val startShape = silhouettes[shapeIndex]
-            val endShape = silhouettes[(shapeIndex + 3) % shapeCount]
-            val morph = remember(startShape, endShape) { Morph(startShape, endShape) }
-            val scheme = MaterialTheme.colorScheme
-            val palette = listOf(
-                Color(0xFF9C99FF), Color(0xFFF5A1CE), Color(0xFF75DBD2), Color(0xFFFFBF7E),
-                Color(0xFFACD389), scheme.primary, scheme.secondary, scheme.tertiary
-            )
+            val base = (index % titles.size) * 2 + round % recommendationSilhouettes.size
             WheelTile(
-                anime = anime, hue = palette[color], morph = morph,
-                morphProgress = { (2f * abs(pager.currentPageOffsetFraction)).coerceIn(0f, 1f) },
+                anime = anime, shapes = shapes,
+                phase = { base + (pager.currentPage - index) + pager.currentPageOffsetFraction },
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(.88f)
                     .graphicsLayer {
                         val distance = (index - pager.currentPage - pager.currentPageOffsetFraction)
@@ -363,9 +296,8 @@ private fun RecommendationWheel(titles: List<Anime>, day: Long, round: Int, onOp
 @Composable
 private fun WheelTile(
     anime: Anime,
-    hue: Color,
-    morph: Morph,
-    morphProgress: () -> Float,
+    shapes: ArtworkShapes,
+    phase: () -> Float,
     modifier: Modifier,
     onOpen: () -> Unit
 ) {
@@ -378,33 +310,19 @@ private fun WheelTile(
     ) {
         val figureSize = minOf(maxWidth * .82f, maxHeight * .61f)
         val posterHeight = minOf(maxHeight * .51f, maxWidth * .87f)
-        val outline = remember { Path() }
-        Canvas(
-            Modifier.align(Alignment.TopStart).offset(x = maxWidth * .04f, y = 8.dp).size(figureSize)
-        ) {
-            outline.reset()
-            var start = true
-            morph.forEachCubic(morphProgress()) { cubic ->
-                if (start) {
-                    outline.moveTo(cubic.anchor0X * size.width, cubic.anchor0Y * size.height)
-                    start = false
-                }
-                outline.cubicTo(
-                    cubic.control0X * size.width, cubic.control0Y * size.height,
-                    cubic.control1X * size.width, cubic.control1Y * size.height,
-                    cubic.anchor1X * size.width, cubic.anchor1Y * size.height
-                )
-            }
-            outline.close()
-            drawPath(outline, color = hue)
-        }
-        Cover(
+        val fallback = MaterialTheme.colorScheme.secondaryContainer
+        var tint by remember(anime.cover) { mutableStateOf<Color?>(null) }
+        ArtworkSilhouette(
+            shapes, phase, tint ?: fallback,
+            Modifier.align(Alignment.TopStart).offset(x = maxWidth * .04f, y = 4.dp).size(figureSize)
+        )
+        ArtworkCover(
             anime.cover,
             Modifier.align(Alignment.TopEnd)
-                .padding(top = maxHeight * .22f, end = maxWidth * .05f)
+                .padding(top = maxHeight * .22f, end = maxWidth * .04f)
                 .height(posterHeight).width(posterHeight * .72f)
-                .clip(RoundedCornerShape(10.dp))
-        )
+                .clip(RoundedCornerShape(9.dp))
+        ) { tint = it }
         Text(
             anime.title, color = Paper, fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,

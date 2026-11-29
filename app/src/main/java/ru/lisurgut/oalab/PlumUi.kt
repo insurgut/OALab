@@ -1,6 +1,5 @@
 package ru.lisurgut.oalab
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,43 +25,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-// Stable RGB ramp: each supported year has a different 8-bit green channel.
-private const val YearColorMin = 1900
 private const val YearFilterMin = 1950
 private const val YearFilterMax = 2027
 
-fun yearTint(year: Int): Color {
-    val t = (year.coerceIn(YearColorMin, YearFilterMax) - YearColorMin).toFloat() /
-        (YearFilterMax - YearColorMin)
-    return Color(
-        red = (146 + 84 * t).roundToInt(),
-        green = (116 + 132 * t).roundToInt(),
-        blue = (170 + 85 * t).roundToInt()
-    )
-}
+fun yearTint(year: Int): Color = Color.hsl(
+    hue = Math.floorMod(year.toLong() * 137, 360L).toFloat(),
+    saturation = .61f,
+    lightness = .69f
+)
 
 @Composable
 fun AnimeYearMark(year: Int) {
-    if (year > 0) Text(
-        year.toString(), color = yearTint(year),
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.background(Color(0xFF211C29), RoundedCornerShape(5.dp))
-            .padding(horizontal = 5.dp, vertical = 2.dp)
-    )
+    if (year <= 0) return
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(yearTint(year), CircleShape))
+        Text(year.toString(), color = Muted, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 @Composable
 fun PlumAnimeLine(
     anime: Anime, library: LocalLibrary, onOpen: () -> Unit, onPlay: () -> Unit,
-    modifier: Modifier = Modifier, rank: Int? = null
+    modifier: Modifier = Modifier, entry: LibraryEntry? = null
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (rank != null) Text(rank.toString().padStart(2,'0'), Modifier.width(22.dp),
-                fontSize = 12.sp, color = Muted)
             Cover(anime.cover, Modifier.size(width = 46.dp, height = 55.dp)
                 .clip(RoundedCornerShape(9.dp)), description = anime.title)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -72,20 +61,21 @@ fun PlumAnimeLine(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     AnimeYearMark(anime.year)
-                    Text(anime.format.ifBlank { "ANIME" }.replace("_", " "),
-                        color = Muted, fontSize = 12.sp, maxLines = 1)
-                    if (library.status(anime) != "Не смотрел")
-                        Icon(Icons.Rounded.Check, "В библиотеке", tint = Paper,
-                            modifier = Modifier.size(17.dp))
+                    val caption = entry?.let {
+                        if (it.status == "Смотрю" && it.lastPosition > 0L) "Серия " + it.lastEpisode + " · " + episodeDuration(it.lastPosition)
+                        else it.status.takeUnless { status -> status == "Не смотрел" }
+                    } ?: anime.format.takeIf { it.isNotBlank() }?.replace("_", " ")
+                    if (caption != null) Text(caption, Modifier.weight(1f, fill = false),
+                        color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (library.isFavorite(anime)) Icon(Icons.Rounded.Favorite, "В избранном",
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
                 }
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).background(PanelAlt)
-                .clickable(onClick = onPlay), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.PlayArrow, "Смотреть", tint = Paper,
-                    modifier = Modifier.size(28.dp))
+            IconButton(onClick = onPlay) {
+                Icon(Icons.Rounded.PlayArrow, "Смотреть", tint = Muted, modifier = Modifier.size(23.dp))
             }
         }
-        HorizontalDivider(color = Edge.copy(alpha = .8f), thickness = .7.dp)
+        HorizontalDivider(color = Edge.copy(alpha = .48f), thickness = .5.dp)
     }
 }
 
@@ -155,287 +145,233 @@ private fun YearSelect(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlumCatalogScreen(
     catalog: List<Anime>, library: LocalLibrary,
-    search: String, onSearch: (String)->Unit,
-    category: String, onCategory: (String)->Unit,
-    sort: String, onSort: (String)->Unit,
-    fromYear: Int?, toYear: Int?, onYears: (Int?,Int?)->Unit,
+    search: String, onSearch: (String) -> Unit,
+    category: String, onCategory: (String) -> Unit,
+    sort: String, onSort: (String) -> Unit,
+    fromYear: Int?, toYear: Int?, onYears: (Int?, Int?) -> Unit,
     loading: Boolean, error: String?,
-    onOpen: (Anime)->Unit, onPlay: (Anime)->Unit,
-    onMore: ()->Unit, onRetry: ()->Unit
+    onOpen: (Anime) -> Unit, onPlay: (Anime) -> Unit,
+    onMore: () -> Unit, onRetry: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var showFilters by remember { mutableStateOf(false) }
-    var draftSort by remember(showFilters) { mutableStateOf(sort) }
-    var draftCategory by remember(showFilters) { mutableStateOf(category) }
-    var draftFrom by remember(showFilters) { mutableStateOf(fromYear) }
-    var draftTo by remember(showFilters) { mutableStateOf(toYear) }
-    val activeFilters = listOf(
-        category.takeIf { it != "Все" },
-        sort.takeIf { it != "Популярные" },
-        (fromYear ?: toYear)?.let { "Годы" }
-    ).count { it != null }
-    val visible = if (fromYear == null && toYear == null) catalog
-        else catalog.filter { it.year in (fromYear ?: 1950)..(toYear ?: 2027) }
-    val clear: () -> Unit = {
-        onCategory("Все")
-        onSort("Популярные")
-        onYears(null, null)
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val active = listOfNotNull(
+        category.takeUnless { it == "Все" },
+        sort.takeUnless { it == "Популярные" },
+        if (fromYear != null || toYear != null) {
+            (fromYear ?: YearFilterMin).toString() + "–" + (toYear ?: YearFilterMax)
+        } else null
+    )
+    val visible = remember(catalog, fromYear, toYear) {
+        if (fromYear == null && toYear == null) catalog
+        else catalog.filter { it.year in (fromYear ?: YearFilterMin)..(toYear ?: YearFilterMax) }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().background(Ink).statusBarsPadding(),
-        contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, top = 13.dp, bottom = 115.dp
-        )
-    ) {
-        item(key = "catalog-heading") {
-            Text(
-                "Каталог", color = Paper, fontSize = 27.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-.8).sp,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-            OutlinedTextField(
-                value = search,
-                onValueChange = onSearch,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(15.dp),
-                placeholder = { Text("Поиск аниме", color = Muted) },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, null, Modifier.size(21.dp))
-                },
+    Column(modifier.fillMaxSize().background(Ink).statusBarsPadding().padding(horizontal = 16.dp)) {
+        Text("Каталог", color = Paper, style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.padding(top = 8.dp, bottom = 7.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            TextField(
+                value = search, onValueChange = onSearch, modifier = Modifier.weight(1f),
+                singleLine = true, shape = RoundedCornerShape(14.dp),
+                placeholder = { Text("Поиск аниме") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(20.dp)) },
                 trailingIcon = if (search.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { onSearch("") }) {
-                            Icon(Icons.Rounded.Close, "Очистить поиск")
-                        }
-                    }
+                    { IconButton(onClick = { onSearch("") }) { Icon(Icons.Rounded.Close, "Очистить поиск") } }
                 } else null,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Panel,
-                    unfocusedContainerColor = Panel,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = Edge.copy(alpha = .55f)
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Panel, unfocusedContainerColor = Panel,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
                 )
             )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    Modifier.clip(CircleShape)
-                        .background(Panel)
-                        .clickable { showFilters = true }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Rounded.Tune, null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Фильтры" +
-                            if (activeFilters > 0) " · " + activeFilters else "",
-                        fontSize = 12.sp, color = Paper,
-                        fontWeight = FontWeight.Medium
-                    )
+            IconButton(onClick = { showFilters = true }) {
+                BadgedBox(badge = { if (active.isNotEmpty()) Badge { Text(active.size.toString()) } }) {
+                    Icon(Icons.Rounded.Tune, "Фильтры каталога")
                 }
-                if (activeFilters > 0) {
-                    TextButton(onClick = clear) {
-                        Text("Сбросить", fontSize = 11.sp)
-                    }
+            }
+        }
+        if (active.isNotEmpty()) {
+            Text(active.joinToString(" · "), color = Muted, style = MaterialTheme.typography.labelSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        }
+        Spacer(Modifier.height(7.dp))
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
+            if (error != null) item(key = "catalog-error") { ErrorPanel(error, onRetry) }
+            items(visible, key = { it.id }) { anime ->
+                PlumAnimeLine(anime, library, { onOpen(anime) }, { onPlay(anime) })
+            }
+            when {
+                loading -> item(key = "catalog-loading") {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 10.dp))
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    visible.size.toString() + " аниме",
-                    fontSize = 11.sp, color = Muted
-                )
-            }
-            if (activeFilters > 0) {
-                Text(
-                    listOfNotNull(
-                        category.takeIf { it != "Все" },
-                        sort.takeIf { it != "Популярные" },
-                        (fromYear ?: toYear)?.let {
-                            (fromYear ?: 1950).toString() +
-                                "–" + (toYear ?: 2027).toString()
-                        }
-                    ).joinToString(" · "),
-                    color = Muted, fontSize = 10.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-        if (error != null) item(key = "catalog-error") {
-            ErrorPanel(error, onRetry)
-        }
-        items(visible, key = { it.id }) { anime ->
-            PlumAnimeLine(
-                anime, library,
-                onOpen = { onOpen(anime) },
-                onPlay = { onPlay(anime) }
-            )
-        }
-        if (loading) item(key = "catalog-loading") {
-            Box(
-                Modifier.fillMaxWidth().padding(19.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(23.dp)
-                )
-            }
-        } else if (error == null && visible.isEmpty()) {
-            item(key = "catalog-empty") {
-                EmptyState(Icons.Rounded.SearchOff,
-                    "Ничего не нашлось", "Попробуй убрать часть фильтров")
-            }
-        } else if (visible.isNotEmpty()) {
-            item(key = "catalog-more") {
-                OutlinedButton(
-                    onClick = onMore,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
-                    shape = CircleShape
-                ) {
-                    Text("Показать ещё")
+                error == null && visible.isEmpty() -> item(key = "catalog-empty") {
+                    Text("Ничего не нашлось", color = Muted, modifier = Modifier.padding(vertical = 18.dp))
+                }
+                visible.isNotEmpty() -> item(key = "catalog-more") {
+                    TextButton(onClick = onMore, modifier = Modifier.fillMaxWidth()) { Text("Показать ещё") }
                 }
             }
         }
     }
 
     if (showFilters) {
-        ModalBottomSheet(
-            onDismissRequest = { showFilters = false },
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
+        var draftSort by rememberSaveable { mutableStateOf(sort) }
+        var draftCategory by rememberSaveable { mutableStateOf(category) }
+        var lower by rememberSaveable { mutableIntStateOf(fromYear ?: YearFilterMin) }
+        var upper by rememberSaveable { mutableIntStateOf(toYear ?: YearFilterMax) }
+        ModalBottomSheet(onDismissRequest = { showFilters = false }) {
             Column(
-                Modifier.fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 18.dp, end = 18.dp, bottom = 24.dp)
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                    .navigationBarsPadding().padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Фильтры каталога",
-                        fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
-                        color = Paper, modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = {
-                            draftCategory = "Все"
-                            draftSort = "Популярные"
-                            draftFrom = null
-                            draftTo = null
-                        }
-                    ) {
-                        Text("Очистить", fontSize = 12.sp)
-                    }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Фильтры", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = {
+                        draftSort = "Популярные"
+                        draftCategory = "Все"
+                        lower = YearFilterMin
+                        upper = YearFilterMax
+                    }) { Text("Сбросить") }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Сортировать", color = Paper,
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium
+                CatalogChoice("Сортировка", draftSort, AnimeApi.sorting) { draftSort = it }
+                CatalogChoice("Жанр", draftCategory, AnimeApi.categories) { draftCategory = it }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Годы выпуска", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    AnimeYearMark(lower)
+                    Text(" — ", color = Muted)
+                    AnimeYearMark(upper)
+                }
+                RangeSlider(
+                    value = lower.toFloat()..upper.toFloat(),
+                    onValueChange = { range ->
+                        lower = range.start.roundToInt()
+                        upper = range.endInclusive.roundToInt()
+                    },
+                    valueRange = YearFilterMin.toFloat()..YearFilterMax.toFloat(),
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    AnimeApi.sorting.forEach { choice ->
-                        FilterChip(
-                            selected = draftSort == choice,
-                            onClick = { draftSort = choice },
-                            label = { Text(choice, fontSize = 11.sp) },
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(11.dp))
-                Text(
-                    "Жанр", color = Paper,
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    AnimeApi.categories.forEach { choice ->
-                        FilterChip(
-                            selected = draftCategory == choice,
-                            onClick = { draftCategory = choice },
-                            label = { Text(choice, fontSize = 11.sp) },
-                            shape = RoundedCornerShape(11.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(11.dp))
-                Text(
-                    "Год выпуска", color = Paper,
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(6.dp))
-                YearSpectrumPicker(draftFrom, draftTo) { from, to ->
-                    draftFrom = from
-                    draftTo = to
-                }
-                Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
-                        onCategory(draftCategory)
                         onSort(draftSort)
-                        onYears(draftFrom, draftTo)
+                        onCategory(draftCategory)
+                        if (lower == YearFilterMin && upper == YearFilterMax) onYears(null, null)
+                        else onYears(lower, upper)
                         showFilters = false
                     },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Применить фильтры") }
+                    modifier = Modifier.fillMaxWidth(), elevation = null
+                ) { Text("Применить") }
             }
         }
     }
 }
 
 @Composable
-fun PlumLibraryScreen(library:LocalLibrary,onOpen:(Anime)->Unit,onPlay:(Anime)->Unit){
-    var mode by remember{mutableStateOf("Избранное")}
-    val records=when(mode){
-        "Избранное"->library.entries.filter{it.favorite && it.anime.id.startsWith("aniliberty:")}
-        "Смотрю"->library.entries.filter{it.status=="Смотрю" && it.anime.id.startsWith("aniliberty:")}
-        "Просмотрено"->library.entries.filter{it.status=="Просмотрено" && it.anime.id.startsWith("aniliberty:")}
-        "В планах"->library.entries.filter{it.status=="В планах" && it.anime.id.startsWith("aniliberty:")}
-        else->library.entries.filter{it.anime.id.startsWith("aniliberty:")}
-    }
-    LazyColumn(Modifier.fillMaxSize().background(Ink).statusBarsPadding(),
-        contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=110.dp)){
-        item {
-            Text("Библиотека",color=MaterialTheme.colorScheme.onBackground,
-                fontSize=30.sp,fontWeight=FontWeight.Medium,
-                modifier=Modifier.padding(top=14.dp,bottom=13.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                listOf("Избранное","Смотрю","Просмотрено","В планах","Все").forEach{
-                    FlatChip(it,mode==it){mode=it}
+private fun CatalogChoice(label: String, chosen: String, options: List<String>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text(chosen)
+                Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(item) },
+                        onClick = { expanded = false; onSelect(item) },
+                        trailingIcon = if (item == chosen) {{ Icon(Icons.Rounded.Check, "Выбрано") }} else null
+                    )
                 }
             }
-            Spacer(Modifier.height(9.dp))
         }
-        items(records,key={it.anime.id}){e->
-            PlumAnimeLine(e.anime,library,{onOpen(e.anime)},{onPlay(e.anime)})
+    }
+}
+
+@Composable
+fun PlumLibraryScreen(
+    library: LocalLibrary, onOpen: (Anime) -> Unit, onPlay: (Anime) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var mode by rememberSaveable { mutableStateOf("Все") }
+    val all = library.entries.filter { it.anime.id.startsWith("aniliberty:") }
+    val groups = mapOf(
+        "Все" to all,
+        "Смотрю" to all.filter { it.status == "Смотрю" },
+        "В планах" to all.filter { it.status == "В планах" },
+        "Просмотрено" to all.filter { it.status == "Просмотрено" },
+        "Избранное" to all.filter { it.favorite }
+    )
+    val last = library.lastInProgress()
+    val records = groups[mode].orEmpty().sortedByDescending { it.lastPlayedAt }
+    LazyColumn(
+        modifier.fillMaxSize().background(Ink).statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        item {
+            Text("Библиотека", color = Paper, style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
         }
-        if(records.isEmpty())item{
-            EmptyState(Icons.Rounded.BookmarkBorder,"Пока пусто","Добавляй аниме в библиотеку")
+        if (last != null && mode == "Все") item {
+            LibrarySpotlight(last, onPlay = { onPlay(last.anime) })
+        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                groups.forEach { (label, group) ->
+                    FilterChip(
+                        selected = mode == label,
+                        onClick = { mode = label },
+                        label = { Text("$label · ${group.size}", maxLines = 1) },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            }
+        }
+        items(records, key = { it.anime.id }) { entry ->
+            PlumAnimeLine(entry.anime, library, { onOpen(entry.anime) }, { onPlay(entry.anime) }, entry = entry)
+        }
+        if (records.isEmpty()) item {
+            Text("Здесь пока пусто", color = Muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(vertical = 14.dp))
+        }
+    }
+}
+
+@Composable
+private fun LibrarySpotlight(entry: LibraryEntry, onPlay: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val shapes = remember { ArtworkShapes(recommendationSilhouettes) }
+    var tint by remember(entry.anime.cover) { mutableStateOf<Color?>(null) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(scheme.surfaceContainerLow)
+            .clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Продолжить просмотр", color = scheme.primary, style = MaterialTheme.typography.labelMedium)
+            Text(entry.anime.title, color = Paper, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val position = if (entry.lastPosition > 0L) " · " + episodeDuration(entry.lastPosition) else ""
+            Text("Серия " + entry.lastEpisode + position, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Box(Modifier.size(92.dp, 83.dp)) {
+            ArtworkSilhouette(shapes, { 3f }, tint ?: scheme.secondaryContainer,
+                Modifier.align(Alignment.CenterStart).size(76.dp))
+            ArtworkCover(entry.anime.cover,
+                Modifier.align(Alignment.BottomEnd).size(47.dp, 65.dp).clip(RoundedCornerShape(9.dp))) {
+                tint = it
+            }
         }
     }
 }
