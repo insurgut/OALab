@@ -35,7 +35,7 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 
-private val PortraitDeckHeight = 86.dp
+private val PortraitDeckHeight = 76.dp
 
 internal data class CharacterCastState(
     val people: List<HomeCharacter>,
@@ -77,9 +77,9 @@ internal fun HomeCharacterStrip(anime: Anime) {
 
     if (people.isEmpty() && !loading && !failed) return
 
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         Text(
-            "Персонажи", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 5.dp),
+            "Персонажи", Modifier.align(Alignment.CenterHorizontally).padding(bottom = 2.dp),
             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             color = Paper
         )
@@ -114,7 +114,7 @@ private fun CharacterDeck(people: List<HomeCharacter>, onOpen: (HomeCharacter) -
     val pager = rememberPagerState { people.size }
     PagerScrollHaptics(pager)
     BoxWithConstraints(Modifier.fillMaxWidth().height(PortraitDeckHeight)) {
-        val cardSize = minOf(78.dp, maxWidth * .22f)
+        val cardSize = minOf(68.dp, maxWidth * .22f)
         val drop = with(LocalDensity.current) { 5.dp.toPx() }
         val edge = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .60f)
         HorizontalPager(
