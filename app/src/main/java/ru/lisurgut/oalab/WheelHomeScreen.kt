@@ -38,6 +38,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 
 private const val RecommendationsPerRound = 6
+internal val HomeWheelHeight = 162.dp
 
 @Composable
 fun WheelHomeScreen(
@@ -160,7 +161,7 @@ fun WheelHomeScreen(
                 Icon(Icons.Rounded.Shuffle, "Встряхнуть рекомендации")
             }
         }
-        Box(Modifier.fillMaxWidth().height(162.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(HomeWheelHeight), contentAlignment = Alignment.Center) {
             if (picks.isEmpty()) {
                 when {
                     loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -168,10 +169,12 @@ fun WheelHomeScreen(
                     else -> TextButton(onClick = onCatalogue) { Text("Открыть каталог") }
                 }
             } else {
-                key(day, round) { RecommendationWheel(picks, day, round, onOpen) }
+                key(day, round) {
+                    HomeArtworkWheel(picks, day, onOpen, Modifier.fillMaxSize(), round = round)
+                }
             }
         }
-        UpcomingScheduleSection(library, onOpen, Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp))
+        UpcomingScheduleSection(library, onOpen, Modifier.padding(bottom = 14.dp))
     }
 }
 
@@ -251,15 +254,25 @@ private fun ContinueWatchingCard(
     }
 }
 
+internal data class HomeWheelDetails(val date: String, val dateTint: Color, val episode: String?)
+
 @Composable
-private fun RecommendationWheel(titles: List<Anime>, day: Long, round: Int, onOpen: (Anime) -> Unit) {
-    val shapes = remember(day) { ArtworkShapes(recommendationSilhouettes.shuffled(Random(day))) }
+internal fun HomeArtworkWheel(
+    titles: List<Anime>,
+    seed: Long,
+    onOpen: (Anime) -> Unit,
+    modifier: Modifier = Modifier,
+    round: Int = 0,
+    details: (Int) -> HomeWheelDetails? = { null }
+) {
+    if (titles.isEmpty()) return
+    val shapes = remember(seed) { ArtworkShapes(recommendationSilhouettes.shuffled(Random(seed))) }
     val repeats = if (titles.size >= 3) 1_000 else 1
     val pager = rememberPagerState(initialPage = titles.size * (repeats / 2)) {
         titles.size * repeats
     }
     PagerScrollHaptics(pager)
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val wheelWidth = maxWidth.coerceAtMost(552.dp)
         val gap = 4.dp
         val pageWidth = (wheelWidth - gap * 2) / 3
@@ -273,10 +286,11 @@ private fun RecommendationWheel(titles: List<Anime>, day: Long, round: Int, onOp
             pageSpacing = gap,
             key = { "${it / titles.size}:${titles[it % titles.size].id}" }
         ) { index ->
-            val anime = titles[index % titles.size]
-            val base = (index % titles.size) * 2 + round % recommendationSilhouettes.size
+            val titleIndex = index % titles.size
+            val anime = titles[titleIndex]
+            val base = titleIndex * 2 + round % recommendationSilhouettes.size
             WheelTile(
-                anime = anime, shapes = shapes,
+                anime = anime, shapes = shapes, details = details(titleIndex),
                 phase = { base + (pager.currentPage - index) + pager.currentPageOffsetFraction },
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(.88f)
                     .graphicsLayer {
@@ -298,6 +312,7 @@ private fun WheelTile(
     anime: Anime,
     shapes: ArtworkShapes,
     phase: () -> Float,
+    details: HomeWheelDetails?,
     modifier: Modifier,
     onOpen: () -> Unit
 ) {
@@ -309,7 +324,7 @@ private fun WheelTile(
         contentAlignment = Alignment.TopCenter
     ) {
         val figureSize = minOf(maxWidth * .82f, maxHeight * .61f)
-        val posterHeight = minOf(maxHeight * .51f, maxWidth * .87f)
+        val posterHeight = minOf(maxHeight * (if (details?.episode == null) .51f else .47f), maxWidth * .87f)
         val fallback = MaterialTheme.colorScheme.secondaryContainer
         var tint by remember(anime.cover) { mutableStateOf<Color?>(null) }
         ArtworkSilhouette(
@@ -323,11 +338,29 @@ private fun WheelTile(
                 .height(posterHeight).width(posterHeight * .72f)
                 .clip(RoundedCornerShape(9.dp))
         ) { tint = it }
-        Text(
-            anime.title, color = Paper, fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        if (details != null) {
+            Row(
+                Modifier.align(Alignment.TopStart).padding(start = 4.dp)
+                    .background(Ink, RoundedCornerShape(6.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(6.dp).background(details.dateTint, CircleShape))
+                Text(details.date, color = Paper, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        ) {
+            Text(
+                anime.title, color = Paper, fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            details?.episode?.let {
+                Text(it, color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
